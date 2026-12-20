@@ -1576,6 +1576,8 @@ function renderCadPanel(){
   if(cz.panel==='legs') h+=legPanelHTML(d);
   if(cz.panel==='casing'){
     const sp=d.pieces.find(q=>q.id===cz.sel);
+    const faces=new Set(d.pieces.filter(q=>q.role==='front'&&q.face).map(q=>q.face)); if(d.pieces.some(q=>q.role==='door')) faces.add('front');
+    const ck=(on)=>on?'checked':''; const ex=(f)=>faces.has(f)?2:0;
     const refOpts=[...(sp&&sp.grp?[['grp','το κουτί του επιλεγμένου («'+sp.name+'»)']]:[]),...(sp?[['sel','μόνο το επιλεγμένο κομμάτι («'+sp.name+'»)']]:[]),['all','όλο το σχέδιο']];
     h+=`<div class="card mod"><h2>Επένδυση</h2>
     <div class="grid">
@@ -1586,19 +1588,23 @@ function renderCadPanel(){
     </div>
     <h3>Σε ποιες πλευρές</h3>
     <div class="grid">
-      <label class="chk"><input type="checkbox" id="cs-L" checked> Αριστερά</label>
-      <label class="chk"><input type="checkbox" id="cs-R" checked> Δεξιά</label>
+      <label class="chk"><input type="checkbox" id="cs-L" ${ck(!faces.has('left'))}> Αριστερά</label>
+      <label class="chk"><input type="checkbox" id="cs-R" ${ck(!faces.has('right'))}> Δεξιά</label>
       <label class="chk"><input type="checkbox" id="cs-T" checked> Πάνω</label>
       <label class="chk"><input type="checkbox" id="cs-B" checked> Κάτω</label>
-      <label class="chk"><input type="checkbox" id="cs-F"> Μπροστά (κλειστό)</label>
-      <label class="chk"><input type="checkbox" id="cs-K"> Πίσω (κλειστό)</label>
+      <label class="chk"><input type="checkbox" id="cs-F" ${ck(faces.size && !faces.has('front'))}> Μπροστά (κλειστό)</label>
+      <label class="chk"><input type="checkbox" id="cs-K" ${ck(faces.size && !faces.has('back'))}> Πίσω (κλειστό)</label>
     </div>
-    <div class="grid" style="margin-top:6px">
-      <label>Να βγαίνει μπροστά (mm)<input id="cs-fr" type="number" value="0"></label>
-      <label>Να βγαίνει πίσω (mm)<input id="cs-bk" type="number" value="0"></label>
+    <h3>Πόσο να βγαίνει πέρα από τα μέτωπα / τον σκελετό (mm)</h3>
+    <div class="grid">
+      <label>Μπροστά<input id="cs-fr" type="number" value="${ex('front')}"></label>
+      <label>Πίσω<input id="cs-bk" type="number" value="${ex('back')}"></label>
+      <label>Αριστερά<input id="cs-el" type="number" value="${ex('left')}"></label>
+      <label>Δεξιά<input id="cs-er" type="number" value="${ex('right')}"></label>
+      <label>Το πάνω να εξέχει γύρω-γύρω (mm)<input id="cs-ov" type="number" value="0"></label>
     </div>
     <div class="row" style="margin-top:8px"><button class="btn pri" data-cz="mkcasing">Βάλε επένδυση</button><button class="btn" data-cz="cancel">Άκυρο</button></div>
-    <p class="note">Η επένδυση μπαίνει γύρω από ό,τι διαλέξεις, μαζί με πόρτες/μέτωπα που έχει μπροστά ή πίσω. «Να βγαίνει μπροστά» = πόσο πιο μπροστά από αυτά (π.χ. 2mm). Αν ξαναβάλεις επένδυση στο ίδιο, η παλιά αντικαθίσταται. Κάθε κομμάτι επένδυσης σβήνεται και μετακινείται μόνο του.</p></div>`;
+    <p class="note">Η επένδυση μπαίνει γύρω από ό,τι διαλέξεις, μαζί με τα μέτωπα. Στις πλευρές που ανοίγουν συρτάρια δεν κλείνει, και βγαίνει πιο έξω από τα μέτωπα όσο γράψεις (π.χ. 2mm, ή περισσότερο για να μπαίνουν πιο μέσα τα συρτάρια). Αν ξαναβάλεις επένδυση στο ίδιο, η παλιά αντικαθίσταται. Κάθε κομμάτι επένδυσης σβήνεται και μετακινείται μόνο του.</p></div>`;
   }
   const p=d.pieces.find(q=>q.id===cz.sel);
   if(p){
@@ -1705,7 +1711,7 @@ function cadAction(a){
   }
   if(a==='mkcasing'){
     const L=$('#cs-L').checked,R=$('#cs-R').checked,T=$('#cs-T').checked,B=$('#cs-B').checked,F=$('#cs-F').checked,K=$('#cs-K').checked;
-    const Tc=+document.querySelector('[data-k=csT]').value, dec=$('#cs-dec').value||'Χρώμα', fr=+$('#cs-fr').value||0, bk=+$('#cs-bk').value||0;
+    const Tc=+document.querySelector('[data-k=csT]').value, dec=$('#cs-dec').value||'Χρώμα', fr=+$('#cs-fr').value||0, bk=+$('#cs-bk').value||0, el=+$('#cs-el').value||0, er=+$('#cs-er').value||0, ovr=+$('#cs-ov').value||0;
     const ref=document.querySelector('[data-k=csRef]').value, J=document.querySelector('[data-k=csJ]').value;
     const sp=d.pieces.find(q=>q.id===cz.sel);
     const refKey = ref==='grp'? 'g:'+sp.grp : ref==='sel'? 'p:'+sp.id : 'all';
@@ -1715,7 +1721,7 @@ function cadAction(a){
     else if(ref==='sel') src=[sp];
     else src=d.pieces.filter(q=>q.role!=='block' && q.role!=='casing');
     if(!src.length){ toast('Δεν υπάρχει τίποτα για επένδυση'); return; }
-    const bb=cadBBox(src);
+    const bb0=cadBBox(src); const bb={...bb0, x0:bb0.x0-el, x1:bb0.x1+er};
     const y0=bb.y0-fr, y1=bb.y1+bk, Dd=y1-y0;
     const W=bb.x1-bb.x0, H=bb.z1-bb.z0;
     const sidesBetween = J==='sides';
@@ -1726,11 +1732,14 @@ function cadAction(a){
     const mk=(o)=>d.pieces.push(cadPiece({role:'casing', decor:dec, casRef:refKey, ...o}));
     if(L) mk({name:'Επένδυση πλαϊνό', x:bb.x0-Tc, y:y0, z:sideZ, sx:Tc, sy:Dd, sz:sideH});
     if(R) mk({name:'Επένδυση πλαϊνό', x:bb.x1, y:y0, z:sideZ, sx:Tc, sy:Dd, sz:sideH});
-    if(T) mk({name:'Επένδυση πάνω/κάτω', x:tbX, y:y0, z:bb.z1, sx:tbW, sy:Dd, sz:Tc});
-    if(B) mk({name:'Επένδυση πάνω/κάτω', x:tbX, y:y0, z:bb.z0-Tc, sx:tbW, sy:Dd, sz:Tc});
+    if(T){ const fy0 = F? y0-Tc : y0, fy1 = K? y1+Tc : y1;  // το πάνω καλύπτει και τα κλειστά μπρος/πίσω
+      mk({name:'Επένδυση πάνω/κάτω', x:tbX-ovr, y:fy0-ovr, z:bb.z1, sx:tbW+2*ovr, sy:(fy1-fy0)+2*ovr, sz:Tc}); }
+    if(B){ const fy0 = F? y0-Tc : y0, fy1 = K? y1+Tc : y1; mk({name:'Επένδυση πάνω/κάτω', x:tbX, y:fy0, z:bb.z0-Tc, sx:tbW, sy:fy1-fy0, sz:Tc}); }
     const ox0=bb.x0-(L?Tc:0), ox1=bb.x1+(R?Tc:0), oz0=bb.z0-(B?Tc:0), oz1=bb.z1+(T?Tc:0);
-    if(F) mk({name:'Επένδυση μπροστά', x:ox0, y:y0-Tc, z:oz0, sx:ox1-ox0, sy:Tc, sz:oz1-oz0});
-    if(K) mk({name:'Επένδυση πίσω', x:ox0, y:y1, z:oz0, sx:ox1-ox0, sy:Tc, sz:oz1-oz0});
+    // κλειστά μπρος/πίσω: κάτω από το πάνω (ανάμεσα σε πάνω-κάτω) όπως τα πλαϊνά
+    const fz0 = (sidesBetween&&B)? bb.z0 : oz0, fz1 = (sidesBetween&&T)? bb.z1 : oz1;
+    if(F) mk({name:'Επένδυση μπροστά', x:ox0, y:y0-Tc, z:fz0, sx:ox1-ox0, sy:Tc, sz:fz1-fz0});
+    if(K) mk({name:'Επένδυση πίσω', x:ox0, y:y1, z:fz0, sx:ox1-ox0, sy:Tc, sz:fz1-fz0});
     if(B) d.pieces.forEach(q=>{ if(q.role==='block' && q.z+q.sz<=bb.z0+0.5 && q.z+q.sz>bb.z0-Tc-0.5) q.z=bb.z0-Tc-q.sz; });
     cz.panel='';
   }
