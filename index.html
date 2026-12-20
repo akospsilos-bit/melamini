@@ -960,7 +960,7 @@ function renderSettings(){
   <div class="card"><h2>Συρτάρια</h2><div class="grid">
     <label>Πάχος κουτιού συρταριού${sel('drThk',s.drThk,ALL_THK.map(t=>[t,t+' mm']))}</label>
     <label>Πάχος πάτου${sel('drBotThk',s.drBotThk,[[3,'3 mm'],[4,'4 mm'],[5,'5 mm'],[8,'8 mm'],[10,'10 mm'],[16,'16 mm']])}</label>
-    <label>Κενό οδηγών (σύνολο δεξιά+αριστερά, mm)<input type="number" step="0.5" data-k="drClear" value="${s.drClear}"></label>
+    <label>Κενό οδηγών, σύνολο δεξιά+αριστερά (mm) — τώρα ${fmt(s.drClear/2)} ανά πλευρά<input type="number" step="0.5" data-k="drClear" value="${s.drClear}"></label>
     <label>Στήσιμο${sel('drBuild',s.drBuild,[['fbBetween','Μπρος & πίσω ανάμεσα στα πλαϊνά'],['sidesBetween','Πλαϊνά ανάμεσα σε μπρος & πίσω']])}</label>
     <label>Ελάχιστο κενό πάνω από κάθε συρτάρι (mm)<input type="number" data-k="drMinGap" value="${s.drMinGap}"></label>
    </div><p class="note" style="margin-top:8px">Φάρδος συρταριού = εσωτερικό κουτιού − κενό οδηγών. Ο πάτος βιδώνεται από κάτω, ίδιο μέγεθος με το συρτάρι.</p></div>
@@ -1318,7 +1318,7 @@ function makeDrawers(d,O,opt){
   const n=Math.max(1,opt.n|0), W=O.x1-O.x0, H=O.z1-O.z0, back=O.facing==='back', dir=back?-1:1;
   const D=Math.abs(O.yb-O.yf);
   const inset = opt.mode==='inset';
-  const avail = D - (inset?Td:0) - 5;
+  const avail = Math.min(D - (inset?Td:0) - 5, opt.maxRun||Infinity);
   let Ld=0; for(const l of RUNNERS) if(l<=avail) Ld=l;
   if(!Ld){ toast('Δεν χωράει οδηγός: βάθος κενού '+fmt(D)+'mm'); return 0; }
   const Wd=W-(+s.drClear); if(Wd<100){ toast('Πολύ στενό κενό για συρτάρι ('+fmt(W)+'mm)'); return 0; }
@@ -1371,13 +1371,21 @@ function drawersAuto(d,sp,dirSel,useGrp,opt){
   let R=null, used=null;
   for(const dir of dirs){ const r=openingFor(d,sp,dir,useGrp); if(!r) continue; if(Math.abs(r.O.yb-r.O.yf)<250) continue; if(dirSel==='auto' && openingBlocked(r)) continue; R=r; used=dir; break; }
   if(!R){ toast(dirSel==='auto'?'Δεν βρέθηκε ανοιχτή πλευρά — διάλεξε κατεύθυνση':'Δεν βρέθηκε κενό σε αυτή την πλευρά'); return 0; }
-  const before=R.dd.pieces.length;
-  const made=makeDrawers(R.dd,R.O,{...opt, FR:R.FR});
-  if(!made) return 0;
-  let added=R.dd.pieces.slice(before);
-  if(R.sw){ added=added.map(q=>({...swapXY(q), face:used})); d.pieces.push(...added); }
-  else if(R.dd!==d){ d.pieces.push(...added); }
-  return {made, dir:used};
+  const opp={front:'back',back:'front',left:'right',right:'left'}[used];
+  let R2=null;
+  if(opt.both!=='one'){ const r2=openingFor(d,sp,opp,useGrp); if(r2 && Math.abs(r2.O.yb-r2.O.yf)>=250 && !openingBlocked(r2)){ R2=r2; } }
+  if(opt.both==='both' && !R2){ toast('Η απέναντι πλευρά είναι κλειστή — μπαίνει συρτάρι μόνο από τη μία'); }
+  // ανοιχτό και από τις δύο άκρες: τα συρτάρια μοιράζονται το μήκος (πλάτη με πλάτη)
+  const Td=+state.settings.doorThk;
+  const full=Math.abs(R.O.yb-R.O.yf); const inset=opt.mode==='inset';
+  const half = (full - (inset?2*Td:0) - 10)/2;
+  const run1=(rr,dir,maxRun)=>{ const before=rr.dd.pieces.length; const made=makeDrawers(rr.dd,rr.O,{...opt, FR:rr.FR, maxRun});
+    if(!made) return 0; let added=rr.dd.pieces.slice(before);
+    if(rr.sw){ rr.dd.pieces.splice(before); added=added.map(q=>({...swapXY(q), face:dir})); d.pieces.push(...added); }
+    return made; };
+  let made=run1(R,used,R2?half:undefined);
+  if(R2){ const r2=openingFor(d,sp,opp,useGrp); made+=run1(r2,opp,half); }
+  return made? {made, dir: R2? used+'+'+opp : used} : 0;
 }
 /* panels: συρτάρια & πόδια */
 function drawerPanelHTML(d){
@@ -1388,6 +1396,7 @@ function drawerPanelHTML(d){
     <label>Πού${sel('drWhere', inGrp?'grp':'gap',[...(inGrp?[['grp','Μέσα στο κουτί του επιλεγμένου']]:[]),['gap','Στο κενό πάνω από «'+sp.name+'»']])}</label>
     <label>Πόσα συρτάρια (το ένα πάνω στο άλλο)<input id="dr-n" type="number" min="1" value="1"></label>
     <label>Ανοίγουν προς${sel('drFace','auto',[['auto','Αυτόματα (από την ανοιχτή πλευρά)'],['front','Μπροστά'],['back','Πίσω'],['left','Αριστερά'],['right','Δεξιά']])}</label>
+    <label>Από πόσες πλευρές${sel('drBoth','auto',[['auto','Αυτόματα (και από τις δύο αν είναι ανοιχτό)'],['one','Μόνο από μία'],['both','Και από τις δύο (πλάτη με πλάτη)']])}</label>
     <label>Μέτωπο${sel('drMode','inset',[['inset','Χωνευτό (μέσα στο κενό)'],['overlay','Μπροστά (καλύπτει)']])}</label>
     <label>Αέρας μετώπου (mm)<input id="dr-clr" type="number" step="0.5" value="2"></label>
   </div><div class="row" style="margin-top:8px"><button class="btn pri" data-cz="mkdrw">Βάλε συρτάρια</button><button class="btn" data-cz="cancel">Άκυρο</button></div>
@@ -1643,8 +1652,9 @@ function cadAction(a){
     pushUndo(d);
     const useGrp = where==='grp';
     if(useGrp) d.pieces=d.pieces.filter(q=>!(q.grp===sp.grp && (q.role==='door'||q.role==='front'||q.role==='drawer')));
-    const r=drawersAuto(d,sp,face,useGrp,{n,mode,clr,grp:useGrp?sp.grp:''});
-    if(r){ cz.panel=''; const nm={front:'μπροστά',back:'πίσω',left:'αριστερά',right:'δεξιά'}[r.dir]; toast(r.made+' συρτάρι'+(r.made>1?'α':'')+' που ανοίγουν '+nm+' — «Δοκιμή» για να τα δεις'); }
+    const both=document.querySelector('[data-k=drBoth]').value;
+    const r=drawersAuto(d,sp,face,useGrp,{n,mode,clr,both,grp:useGrp?sp.grp:''});
+    if(r){ cz.panel=''; const NM={front:'μπροστά',back:'πίσω',left:'αριστερά',right:'δεξιά'}; const nm=r.dir.split('+').map(x=>NM[x]).join(' και '); toast(r.made+' συρτάρι'+(r.made>1?'α':'')+' που ανοίγουν '+nm+' — «Δοκιμή» για να τα δεις'); }
     save(); renderCadPanel(); drawCad(); return;
   }
   if(a==='delsel'){ delSelected(); return; }
