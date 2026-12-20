@@ -68,6 +68,7 @@ textarea{width:100%;min-height:160px;font-family:ui-monospace,monospace;font-siz
 <header><h1>Μέτρα Μελαμίνης</h1><small>Ντουλάπες · Κουζίνες · Λίστα κοπής · PVC · Μεντεσέδες</small></header>
 <nav id="tabs">
   <button data-t="project" class="on">Έργο</button>
+  <button data-t="design">Σχέδιο</button>
   <button data-t="cut">Λίστα κοπής</button>
   <button data-t="drill">Τρυπήματα</button>
   <button data-t="sheets">Πλάκες</button>
@@ -76,6 +77,7 @@ textarea{width:100%;min-height:160px;font-family:ui-monospace,monospace;font-siz
 </nav>
 <main>
 <section id="t-project"></section>
+<section id="t-design" class="hide"></section>
 <section id="t-cut" class="hide"></section>
 <section id="t-drill" class="hide"></section>
 <section id="t-sheets" class="hide"></section>
@@ -170,6 +172,7 @@ function genCasing(m,s){
 }
 
 function genParts(m, s){
+  if(m.type==='design') return genDesign(m,s);
   if(m.type==='casing') return genCasing(m,s);
   if(m.withCasing && !m._mm){
     // Κουτί + επένδυση γύρω του: η επένδυση βγαίνει από τα μέτρα του κουτιού
@@ -364,6 +367,138 @@ function packOne(pieces, SL, SW, kerf, trim, allowRot, sorter, rule){
   return {sheets,over};
 }
 
+/* ===== ΣΧΕΔΙΟ: ελεύθερος σκελετός (κουτιά) + επένδυση γύρω ===== */
+function dLeaf(){ return {split:'', kids:[], sizes:'', fill:'open', shelves:0, door:'L', drawers:2}; }
+function newDesign(n,unit){
+  const k = unit==='mm'?1:0.1;
+  return {id:'d'+Date.now()+Math.floor(Math.random()*1000), type:'design', name:'Σχέδιο '+n, qty:1,
+    thk:16, carcassDecor:'Λευκό', backMode:'flush', backThk:8, doorDecor:'Χρώμα',
+    casingThk:18, casingDecor:'Χρώμα', cL:true, cR:true, cTop:true, cBot:true, clrTB:2, clrSide:2, front:2,
+    twoSided:false, faces:[{D:500*k, cols:[{W:1000*k, boxes:[{H:850*k, node:dLeaf()}]}]}], ovr:{}};
+}
+/* μοιράζει ένα μήκος σε κομμάτια: sizes = "60,40" (στη μονάδα του χρήστη), κενά = ίσα */
+function dSplitSizes(total, count, sizes, U){
+  const given = String(sizes||'').split(/[,;+ ]+/).map(x=>x.trim().replace(',', '.')).filter(x=>x!=='').map(x=>+x*U);
+  const out=[]; let used=0, free=0;
+  for(let i=0;i<count;i++){ const v=given[i]; if(v>0 && isFinite(v)){ out.push(v); used+=v; } else { out.push(null); free++; } }
+  const rest = free>0 ? (total-used)/free : 0;
+  return out.map(v=> v==null ? rest : v);
+}
+function genDesign(m,s){
+  const U=uF(s), T=+m.thk||16, bT = m.backMode==='none'?0:(+m.backThk||8), g=+s.gap, Td=+s.doorThk, Tc=+m.casingThk||18;
+  const P=[], warns=[], doorsList=[], cells=[];
+  const cd=m.carcassDecor||'Λευκό', dd=m.doorDecor||'Χρώμα', csd=m.casingDecor||'Χρώμα';
+  const merged={};
+  const add=(kind,name,L,Wd,qty,thk,decor,edges,pk)=>{
+    if(qty<=0||!(L>0)||!(Wd>0)) { if(qty>0) warns.push(name+': αρνητική ή μηδενική διάσταση.'); return; }
+    L=r1(L); Wd=r1(Wd);
+    const mk=kind+'|'+L+'|'+Wd+'|'+thk+'|'+decor; const key='d_'+mk;
+    if(merged[mk]) merged[mk].qty+=qty;
+    else { merged[mk]={key,name,L,W:Wd,qty,thk,decor,edges:(m.ovr&&m.ovr[key])||edges,kind:pk||'carcass'}; P.push(merged[mk]); }
+  };
+  const faces = m.twoSided ? m.faces.slice(0,2) : m.faces.slice(0,1);
+  // διαστάσεις σκελετού
+  const faceW = faces.map(f=>f.cols.reduce((a,c)=>a+(+c.W*U),0));
+  const faceH = faces.map(f=>Math.max(0,...f.cols.map(c=>c.boxes.reduce((a,b)=>a+(+b.H*U),0))));
+  const Ws=Math.max(...faceW), Hs=Math.max(...faceH), Ds=faces.reduce((a,f)=>a+(+f.D*U),0);
+  if(faces.length===2 && Math.abs(faceW[0]-faceW[1])>0.5) warns.push('Η μπροστινή και η πίσω όψη έχουν διαφορετικό φάρδος ('+fmt(faceW[0])+' / '+fmt(faceW[1])+'mm).');
+  const nS=(m.cL?1:0)+(m.cR?1:0), nT=(m.cTop?1:0)+(m.cBot?1:0);
+  const hasCasing = nS+nT>0;
+  let hasFront=[false,false];
+  faces.forEach((f,fi)=>{
+    const Df=+f.D*U, Dc=Df-bT, Din=Dc;
+    const casL = fi===0? m.cL : m.cR, casR = fi===0? m.cR : m.cL;   // η πίσω όψη βλέπεται ανάποδα
+    f.cols.forEach((c,ci)=>{
+      const colH=c.boxes.reduce((a,b)=>a+(+b.H*U),0);
+      if(Math.abs(colH-Hs)>0.5) warns.push((fi?'Πίσω':'Μπροστά')+' όψη, στήλη '+(ci+1)+': ύψος '+fmt(colH)+'mm αντί '+fmt(Hs)+'mm — η επένδυση πάνω δεν θα πατάει παντού.');
+    });
+    let x=0;
+    f.cols.forEach((c,ci)=>{
+      const bw=+c.W*U; let y=0;
+      c.boxes.forEach((b,bi)=>{
+        const bh=+b.H*U;
+        const box={fi,ci,bi,x,y,w:bw,h:bh,Df,Dc};
+        // κουτί: όρθια ανάμεσα σε πάνω/κάτω, πλάτη βιδωτή στο έξω μέγεθος
+        add('side','Όρθιο κουτιού', bh-2*T, Dc, 2, T, cd, [1,0,0,0]);
+        add('tb','Πάνω/κάτω κουτιού', bw, Dc, 2, T, cd, [1,0,0,0]);
+        if(bT) add('back','Πλάτη κουτιού (βιδωτή)', bh, bw, 1, bT, bT<=5?'Πλάτη HDF':cd, [0,0,0,0], 'back');
+        const rec=(node,rx,ry,rw,rh,path)=>{
+          const k=node.kids?node.kids.length:0;
+          if(node.split==='v' && k>1){
+            const ws=dSplitSizes(rw-(k-1)*T,k,node.sizes,U); let xx=rx;
+            node.kids.forEach((kid,i)=>{ rec(kid,xx,ry,ws[i],rh,path.concat(i)); xx+=ws[i]; if(i<k-1){ add('div','Χώρισμα (κάθετο)', rh, Din, 1, T, cd, [1,0,0,0]); xx+=T; } });
+            if(ws.some(v=>v<=0)) warns.push('Κάποιο χώρισμα δεν χωράει — έλεγξε τα ανοίγματα.');
+          } else if(node.split==='h' && k>1){
+            const hs=dSplitSizes(rh-(k-1)*T,k,node.sizes,U); let yy=ry;
+            node.kids.forEach((kid,i)=>{ rec(kid,rx,yy,rw,hs[i],path.concat(i)); yy+=hs[i]; if(i<k-1){ add('fsh','Σταθερό ράφι', rw, Dc, 1, T, cd, [1,0,0,0]); yy+=T; } });
+            if(hs.some(v=>v<=0)) warns.push('Κάποιο ράφι δεν χωράει — έλεγξε τα ύψη.');
+          } else {
+            cells.push({box,node,rx,ry,rw,rh,path,casL,casR});
+            const ns=+node.shelves||0;
+            if(ns>0 && node.fill!=='drawers') add('msh','Ράφι (κινητό)', rw-(+s.shelfPlay), Din-(+s.shelfSetback), ns, T, cd, [1,0,0,0]);
+          }
+        };
+        rec(b.node,x+T,y+T,bw-2*T,bh-2*T,[]);
+        y+=bh;
+      });
+      x+=bw;
+    });
+  });
+  // πόρτες & μέτωπα συρταριών: περιοχή = κελί ως τη μέση του υλικού γύρω του, μείον αέρα
+  const near=(a,b)=>Math.abs(a-b)<0.6;
+  cells.forEach(cl=>{
+    const n=cl.node; if(n.fill!=='door' && n.fill!=='drawers') return;
+    const b=cl.box; hasFront[b.fi]=true;
+    const edge=(cellEdge,boxEdge,outerEdge,dir)=>{ // dir: -1 αριστερά/κάτω, +1 δεξιά/πάνω
+      if(near(cellEdge+dir*T, boxEdge)){ // ακουμπά πλευρά κουτιού
+        if(near(boxEdge,outerEdge)) return {v:boxEdge, outer:true};
+        return {v:boxEdge, outer:false}; // κουτί δίπλα σε κουτί: η ένωση είναι στην ακμή του κουτιού
+      }
+      return {v:cellEdge+dir*T/2, outer:false};
+    };
+    const L=edge(cl.rx, b.x, 0, -1), R=edge(cl.rx+cl.rw, b.x+b.w, Ws, +1);
+    const B=edge(cl.ry, b.y, 0, -1), Tp=edge(cl.ry+cl.rh, b.y+b.h, Hs, +1);
+    const ins=(e,cas,clr)=> e.outer ? (cas? clr : g/2) : g/2;
+    const x0=L.v+ins(L,cl.casL,+m.clrSide), x1=R.v-ins(R,cl.casR,+m.clrSide);
+    const y0=B.v+ins(B,m.cBot,+m.clrTB), y1=Tp.v-ins(Tp,m.cTop,+m.clrTB);
+    const W0=x1-x0, H0=y1-y0;
+    if(n.fill==='door'){
+      const two = n.door==='LR'; const dn=two?2:1; const dw=(W0-(dn-1)*g)/dn;
+      add('door','Πόρτα', H0, dw, dn, Td, dd, [2,2,2,2], 'door');
+      const pos=hingePositions(H0,dw,s);
+      doorsList.push({n:dn, w:r1(dw), h:r1(H0), pos, sidePos:pos.map(p=>r1(p+y0-b.y)), sides: two?['Α','Δ']:[n.door==='R'?'Δ':'Α'], spanWarn:(pos[pos.length-1]-pos[0])<=dw, overlay:'design'});
+      if(dw>650) warns.push('Πόρτα φάρδους '+fmt(dw)+'mm — βάλε διπλή πόρτα ή χώρισμα.');
+    } else {
+      const nd=Math.max(1,+n.drawers||1); const fh=(H0-(nd-1)*g)/nd;
+      add('front','Μέτωπο συρταριού', fh, W0, nd, Td, dd, [2,2,2,2], 'door');
+      const tD=+s.drThk, bD=+s.drBotThk; const Wd=cl.rw-(+s.drClear);
+      let Ld=0; for(const l of RUNNERS) if(l<=b.Dc-5) Ld=l;
+      const slot=(cl.rh/nd); let hd=Math.floor(Math.min(fh-40, slot-bD-(+s.drMinGap))/10)*10;
+      if(!Ld){ warns.push('Δεν χωράει οδηγός συρταριού (βάθος κουτιού '+fmt(b.Dc)+'mm).'); return; }
+      if(hd<60){ warns.push('Πολύ χαμηλά συρτάρια ('+fmt(slot)+'mm ανά συρτάρι).'); hd=Math.max(hd,40); }
+      if(Wd<100) warns.push('Πολύ στενό συρτάρι ('+fmt(Wd)+'mm).');
+      if(s.drBuild==='fbBetween'){
+        add('drs','Συρτάρι: πλαϊνό', Ld, hd, 2*nd, tD, cd, [1,0,0,0]);
+        add('drf','Συρτάρι: μπρος/πίσω', Wd-2*tD, hd, 2*nd, tD, cd, [1,0,0,0]);
+      } else {
+        add('drs','Συρτάρι: πλαϊνό', Ld-2*tD, hd, 2*nd, tD, cd, [1,0,0,0]);
+        add('drf','Συρτάρι: μπρος/πίσω', Wd, hd, 2*nd, tD, cd, [1,0,0,0]);
+      }
+      add('drb','Συρτάρι: πάτος', Ld, Wd, nd, bD, cd, [0,0,0,0]);
+      cl.drawer={Wd:r1(Wd),Ld,hd};
+    }
+  });
+  // επένδυση γύρω από όλο τον σκελετό
+  const Dcas = Ds + (hasFront[0]? Td+(+m.front) : 0) + (m.twoSided && hasFront[1]? Td+(+m.front) : 0);
+  const ce = m.twoSided ? [1,1,0,0] : [1,0,0,0];
+  if(nS) add('csd','Επένδυση πλαϊνό', Hs, Dcas, nS, Tc, csd, ce, 'casing');
+  if(nT) add('ctb','Επένδυση πάνω/κάτω', Ws+nS*Tc, Dcas, nT, Tc, csd, ce, 'casing');
+  const outer=[r1(Ws+nS*Tc), r1(Hs+nT*Tc), r1(Dcas)];
+  // μπροστινή όψη: η επένδυση βγαίνει μπροστά από τον σκελετό
+  const frontOff = hasFront[0]? Td+(+m.front) : 0;
+  return {parts:P, warns:[...new Set(warns)], doorsList, cells, info:{nd:0, Ws:r1(Ws), Hs:r1(Hs), Ds:r1(Ds), outer, frontOff, T}};
+}
+
 /* Συγκέντρωση όλων */
 function computeAll(state){
   const s=state.settings; const all=[]; const warns=[]; const doors=[];
@@ -371,6 +506,7 @@ function computeAll(state){
     const r=genParts(m,s);
     r.parts.forEach(p=>all.push({...p, mod:m.name, mid:m.id}));
     r.warns.forEach(w=>warns.push(m.name+': '+w));
+    if(r.doorsList) r.doorsList.forEach(d=>doors.push({...d, mod:m.name, qty:+m.qty||1}));
     if(r.info.nd>0){
       const pos=hingePositions(r.info.doorH, r.info.doorW, s);
       const span=pos[pos.length-1]-pos[0];
@@ -488,6 +624,9 @@ function renderProject(){
   const s=state.settings;
   let h=`<div class="card note">Βάλε τις <b>εξωτερικές</b> διαστάσεις κάθε κουτιού σε <b>${UN()==='cm'?'εκατοστά':'χιλιοστά'}</b> (το βάθος μαζί με την πλάτη). Πόρτες: <b>${s.doorThk}mm</b>, φύλλο: <b>${s.sheetL}×${s.sheetW}</b> — στις Ρυθμίσεις.</div>`;
   state.modules.forEach((m,i)=>{
+    if(m.type==='design'){ const R=genDesign(m,s);
+      h+=`<div class="card mod" data-m="${i}"><div class="modhead"><b>${esc(m.name)}</b><div class="row"><button class="btn pri" data-act="opend">Άνοιγμα σχεδίου</button></div></div><div class="note">${dzSummary(m,R)} · τεμάχια ${m.qty}</div></div>`;
+      return; }
     h+=`<div class="card mod" data-m="${i}">
       <div class="modhead"><input data-k="name" value="${esc(m.name)}" style="max-width:60%"><div class="row"><button class="btn" data-act="dup">Αντίγραφο</button><button class="btn del" data-act="del">Διαγραφή</button></div></div>
       <div class="grid">
@@ -541,7 +680,7 @@ function renderProject(){
       ${Object.keys(m.ovr||{}).length?`<div class="note" style="margin-top:8px">Έχεις αλλάξει PVC σε κομμάτια αυτού του κουτιού. <button class="btn" data-act="resetovr">Επαναφορά PVC</button></div>`:''}
     </div>`;
   });
-  h+=`<div class="row" style="margin-bottom:14px"><button class="btn pri" data-act="addc">+ Ντουλάπα με επένδυση</button><button class="btn pri" data-act="add">+ Κουτί</button><button class="btn" data-act="addx">+ Ελεύθερο κομμάτι</button></div>
+  h+=`<div class="row" style="margin-bottom:14px"><button class="btn pri" data-act="newd">+ Σχέδιο (ελεύθερο)</button><button class="btn pri" data-act="addc">+ Ντουλάπα με επένδυση</button><button class="btn pri" data-act="add">+ Κουτί</button><button class="btn" data-act="addx">+ Ελεύθερο κομμάτι</button></div>
   <button class="btn pri" data-act="go" style="width:100%;padding:14px;font-size:16px;margin-bottom:14px">Βγάλε τα μέτρα →</button>`;
   if(state.extras.length){
     h+=`<div class="card"><h2>Ελεύθερα κομμάτια</h2><p class="note">Για ό,τι δεν είναι κουτί: πάγκοι, ποδιές, ράφια τοίχου, μπάζα. Πάτα τις πλευρές στο σχεδιάκι για να βάλεις PVC (γκρι=χωρίς, μπλε=λεπτό, πορτοκαλί=χοντρό).</p>`;
@@ -580,6 +719,8 @@ $('#t-project').addEventListener('click',e=>{
   if(xe && e.target.dataset.side!=null){ const x=state.extras[+xe.dataset.xe]; const i=+e.target.dataset.side; x.edges[i]=(x.edges[i]+1)%3; save(); renderProject(); return; }
   if(!b) return; const a=b.dataset.act; const mEl=b.closest('[data-m]'), xEl=b.closest('[data-x]');
   if(a==='go'){ save(); document.querySelector('#tabs button[data-t=cut]').click(); return; }
+  if(a==='opend'){ dz={id:state.modules[+mEl.dataset.m].id,face:0,sel:null}; document.querySelector('#tabs button[data-t=design]').click(); return; }
+  if(a==='newd'){ document.querySelector('#tabs button[data-t=design]').click(); const d=newDesign(state.modules.filter(m=>m.type==='design').length+1,state.settings.unit); state.modules.push(d); dz={id:d.id,face:0,sel:{ci:0,bi:0,path:[]}}; save(); renderDesign(); return; }
   const un=state.settings.unit, kk=un==='mm'?1:0.1;
   if(a==='add'){ state.modules.push(newModule(state.modules.length+1,'inner',un)); }
   if(a==='addc'){ const m=newModule(state.modules.length+1,'casing',un); m.name='Ντουλάπα '+(state.modules.length+1); m.W=2000*kk; m.H=2600*kk; m.D=600*kk; m.doors=4; state.modules.push(m); }
@@ -924,8 +1065,225 @@ async function exportPdf(btn){
   }finally{ btn.disabled=false; btn.textContent=old; }
 }
 
+/* --- (σχέδιο) --- */
+/* ===== UI ΣΧΕΔΙΟΥ ===== */
+let dz={id:null, face:0, sel:null}; // sel: {ci,bi,path}
+function curDesign(){
+  let d=state.modules.find(m=>m.id===dz.id && m.type==='design');
+  if(!d){ d=state.modules.find(m=>m.type==='design'); if(d) dz.id=d.id; }
+  return d;
+}
+function dNode(d,face,ci,bi,path){ let n=d.faces[face].cols[ci].boxes[bi].node; for(const i of path) n=n.kids[i]; return n; }
+function dGeo(d){ return genDesign(d,state.settings); }
+
+function designSvg(d,R){
+  const s=state.settings, U=uF(s), face=dz.face, f=d.faces[face]; if(!f) return '';
+  const i=R.info, Tc=+d.casingThk||18;
+  const casL = face===0? d.cL : d.cR, casR = face===0? d.cR : d.cL;
+  const ox = casL?Tc:0, oy = d.cTop?Tc:0;
+  const Wt = i.Ws+(casL?Tc:0)+(casR?Tc:0), Ht = i.Hs+(d.cTop?Tc:0)+(d.cBot?Tc:0);
+  const pad=Math.max(Wt,Ht)*0.08;
+  const X=v=>ox+v, Y=v=>oy+(i.Hs-v); // κάτω→πάνω
+  let g=`<svg viewBox="${-pad} ${-pad} ${Wt+2*pad} ${Ht+2*pad*1.6}" style="width:100%;max-height:60vh;background:#fffdf9;border:1px solid var(--line);border-radius:8px;touch-action:manipulation">`;
+  // επένδυση
+  const cc='#c9a27a';
+  if(casL) g+=`<rect x="0" y="${oy}" width="${Tc}" height="${i.Hs}" fill="${cc}"/>`;
+  if(casR) g+=`<rect x="${ox+i.Ws}" y="${oy}" width="${Tc}" height="${i.Hs}" fill="${cc}"/>`;
+  if(d.cTop) g+=`<rect x="0" y="0" width="${Wt}" height="${Tc}" fill="${cc}"/>`;
+  if(d.cBot) g+=`<rect x="0" y="${oy+i.Hs}" width="${Wt}" height="${Tc}" fill="${cc}"/>`;
+  // κουτιά
+  const T=i.T; let x=0;
+  f.cols.forEach((c,ci)=>{ let y=0; const bw=+c.W*U;
+    c.boxes.forEach((b,bi)=>{ const bh=+b.H*U;
+      const isSelBox = dz.sel && dz.sel.ci===ci && dz.sel.bi===bi;
+      g+=`<rect x="${X(x)}" y="${Y(y+bh)}" width="${bw}" height="${bh}" fill="#ece8e1" stroke="${isSelBox?'#b4531a':'#8a8378'}" stroke-width="${isSelBox?Math.max(6,Wt/150):Math.max(2,Wt/500)}"/>`;
+      y+=bh; });
+    x+=bw; });
+  // κελιά (εσωτερικά) + χωρίσματα φαίνονται ως κενό ανάμεσα
+  const fs=Math.max(Wt,Ht)/28;
+  R.cells.filter(cl=>cl.box.fi===face).forEach(cl=>{
+    const sel = dz.sel && dz.sel.ci===cl.box.ci && dz.sel.bi===cl.box.bi && dz.sel.path.join()===cl.path.join();
+    const n=cl.node;
+    const cx=X(cl.rx), cy=Y(cl.ry+cl.rh);
+    g+=`<rect data-cell="${cl.box.ci}|${cl.box.bi}|${cl.path.join('.')}" x="${cx}" y="${cy}" width="${cl.rw}" height="${cl.rh}" fill="${sel?'#fbe9dd':'#fff'}" stroke="${sel?'#b4531a':'none'}" stroke-width="${Math.max(5,Wt/180)}"/>`;
+    // ράφια κινητά
+    const ns=+n.shelves||0;
+    if(ns>0 && n.fill!=='drawers') for(let k=1;k<=ns;k++){ const yy=cl.ry+cl.rh*k/(ns+1); g+=`<line x1="${cx+cl.rw*0.04}" x2="${cx+cl.rw*0.96}" y1="${Y(yy)}" y2="${Y(yy)}" stroke="#b9b2a7" stroke-width="${T*0.8}" stroke-dasharray="${T*3} ${T*1.5}" pointer-events="none"/>`; }
+    // γέμισμα
+    if(n.fill==='door'){
+      const two=n.door==='LR';
+      g+=`<rect x="${cx+cl.rw*0.03}" y="${cy+cl.rh*0.02}" width="${cl.rw*0.94}" height="${cl.rh*0.96}" fill="#d8b48c" fill-opacity=".35" stroke="#a9805a" stroke-width="${T/3}" pointer-events="none"/>`;
+      if(two) g+=`<line x1="${cx+cl.rw/2}" x2="${cx+cl.rw/2}" y1="${cy+cl.rh*0.02}" y2="${cy+cl.rh*0.98}" stroke="#a9805a" stroke-width="${T/3}" pointer-events="none"/>`;
+      const hx = (sd)=> sd==='Α'? cx+cl.rw*0.07 : cx+cl.rw*0.93;
+      (two?['Α','Δ']:[n.door==='R'?'Δ':'Α']).forEach((sd,j)=>{ const hxx = two ? (j===0? cx+cl.rw*0.07 : cx+cl.rw*0.93) : hx(sd);
+        [0.18,0.82].forEach(t=> g+=`<circle cx="${hxx}" cy="${cy+cl.rh*t}" r="${Math.min(cl.rw,cl.rh)*0.03+T/2}" fill="none" stroke="#7a5536" stroke-width="${T/3}" pointer-events="none"/>`); });
+      g+=`<text x="${cx+cl.rw/2}" y="${cy+cl.rh/2}" font-size="${fs}" text-anchor="middle" fill="#6b4a2f" pointer-events="none">${two?'Διπλή πόρτα':'Πόρτα '+(n.door==='R'?'Δ':'Α')}</text>`;
+    } else if(n.fill==='drawers'){
+      const nd=Math.max(1,+n.drawers||1);
+      for(let k=0;k<nd;k++){ const hh=cl.rh/nd, yy=cy+hh*k;
+        g+=`<rect x="${cx+cl.rw*0.03}" y="${yy+hh*0.06}" width="${cl.rw*0.94}" height="${hh*0.88}" fill="#d8b48c" fill-opacity=".35" stroke="#a9805a" stroke-width="${T/3}" pointer-events="none"/>`;
+        g+=`<line x1="${cx+cl.rw*0.4}" x2="${cx+cl.rw*0.6}" y1="${yy+hh*0.3}" y2="${yy+hh*0.3}" stroke="#7a5536" stroke-width="${T/1.5}" stroke-linecap="round" pointer-events="none"/>`; }
+      if(cl.rh/nd > fs*1.6) g+=`<text x="${cx+cl.rw/2}" y="${cy+cl.rh/nd*0.7}" font-size="${fs*0.85}" text-anchor="middle" fill="#6b4a2f" pointer-events="none">${nd} συρτ.</text>`;
+    }
+    // μέτρα κελιού
+    if(cl.rw>fs*3) g+=`<text x="${cx+cl.rw/2}" y="${cy+cl.rh-fs*0.5}" font-size="${fs*0.75}" text-anchor="middle" fill="#8a8378" pointer-events="none">${fmt(cl.rw)}×${fmt(cl.rh)}</text>`;
+  });
+  // διαστάσεις συνόλου
+  g+=`<text x="${Wt/2}" y="${Ht+pad*1.2}" font-size="${fs}" text-anchor="middle" fill="#1f2328" font-weight="600">${fmt(i.outer[0])} mm${(casL||casR)?' (με επένδυση)':''}</text>`;
+  g+=`<text x="${-pad*0.35}" y="${Ht/2}" font-size="${fs}" text-anchor="middle" fill="#1f2328" font-weight="600" transform="rotate(-90 ${-pad*0.35} ${Ht/2})">${fmt(i.outer[1])}</text>`;
+  return g+'</svg>';
+}
+
+function renderDesign(){
+  const el=$('#t-design'); const s=state.settings;
+  let d=curDesign();
+  const designs=state.modules.filter(m=>m.type==='design');
+  if(!d){
+    el.innerHTML=`<div class="card"><h2>Σχέδιο</h2><p class="note">Φτιάξε τον σκελετό από λευκά κουτιά, χώρισέ τα, βάλε πόρτες και συρτάρια, και μετά την επένδυση γύρω. Τα μέτρα βγαίνουν μόνα τους.</p><button class="btn pri" data-dz="new">+ Νέο σχέδιο</button></div>`;
+    return;
+  }
+  if(dz.face && !d.twoSided) dz.face=0;
+  const R=dGeo(d), i=R.info, f=d.faces[dz.face];
+  if(dz.sel){ const c=f.cols[dz.sel.ci], b=c&&c.boxes[dz.sel.bi]; if(!b){ dz.sel=null; } else { try{ dNode(d,dz.face,dz.sel.ci,dz.sel.bi,dz.sel.path); }catch(e){ dz.sel=null; } } }
+  let h=`<div class="card"><div class="modhead"><div class="row" style="flex:1">
+      ${designs.length>1?`<select data-dzk="pick" style="max-width:45%">${designs.map(x=>`<option value="${x.id}" ${x.id===d.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:''}
+      <input data-dk="name" value="${esc(d.name)}" style="max-width:55%;font-weight:650"></div>
+      <button class="btn" data-dz="new">+ Νέο</button></div>
+    <div class="grid">
+      <label>Τεμάχια<input type="number" data-dk="qty" value="${d.qty}"></label>
+      <label class="chk" style="margin-top:16px"><input type="checkbox" data-dk="twoSided" ${d.twoSided?'checked':''}> Δύο όψεις (πλάτη με πλάτη)</label>
+      <label>Βάθος κουτιών ${d.twoSided?(dz.face?'πίσω':'μπροστά'):''} (${UN()})<input type="number" inputmode="decimal" data-fk="D" value="${f.D}"></label>
+    </div>
+    ${d.twoSided?`<div class="row" style="margin-top:8px"><button class="btn ${dz.face===0?'pri':''}" data-dz="face0">Μπροστά όψη</button><button class="btn ${dz.face===1?'pri':''}" data-dz="face1">Πίσω όψη</button>${dz.face===1?`<button class="btn" data-dz="copyFront">Ίδια με τη μπροστινή</button>`:''}</div>`:''}
+    <div id="dz-svg" style="margin-top:10px">${designSvg(d,R)}</div>
+    <div class="note" id="dz-sum" style="margin-top:6px">${dzSummary(d,R)}</div>
+    <div id="dz-warn">${R.warns.map(w=>`<div class="warn">⚠ ${esc(w)}</div>`).join('')}</div>
+    <p class="note">Πάτα ένα κενό στο σχέδιο για να το επιλέξεις.</p>
+  </div>`;
+  // πίνακας επεξεργασίας
+  if(dz.sel){
+    const c=f.cols[dz.sel.ci], b=c.boxes[dz.sel.bi], n=dNode(d,dz.face,dz.sel.ci,dz.sel.bi,dz.sel.path);
+    const cell=R.cells.find(cl=>cl.box.fi===dz.face && cl.box.ci===dz.sel.ci && cl.box.bi===dz.sel.bi && cl.path.join()===dz.sel.path.join());
+    h+=`<div class="card mod"><h2>Κουτί ${dz.sel.ci+1}${c.boxes.length>1?'.'+(dz.sel.bi+1):''}</h2>
+      <div class="grid">
+        <label>Φάρδος κουτιού (${UN()})<input type="number" inputmode="decimal" data-ck="W" value="${c.W}"></label>
+        <label>Ύψος κουτιού (${UN()})<input type="number" inputmode="decimal" data-bk="H" value="${b.H}"></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="btn" data-dz="addRight">+ Κουτί δεξιά</button><button class="btn" data-dz="addTop">+ Κουτί από πάνω</button><button class="btn del" data-dz="delBox">Διαγραφή κουτιού</button></div>
+    </div>
+    <div class="card mod"><h2>Επιλεγμένο κενό ${cell?`<span class="pill">${fmt(cell.rw)} × ${fmt(cell.rh)} mm</span>`:''}</h2>
+      <h3>Χώρισε το κενό</h3>
+      <div class="grid">
+        <label>Σε πόσα κομμάτια<input type="number" min="2" id="dz-n" value="2"></label>
+        <label>Ανοίγματα σε ${UN()} (π.χ. 60,40 — κενό = ίσα)<input id="dz-sz" placeholder="ίσα"></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="btn pri" data-dz="splitV">Κάθετα (χωρίσματα)</button><button class="btn pri" data-dz="splitH">Οριζόντια (σταθερά ράφια)</button>${dz.sel.path.length?`<button class="btn" data-dz="merge">Ένωσε (βγάλε το χώρισμα)</button>`:''}</div>
+      <p class="note">Κάθετα: τα ανοίγματα μετράνε από αριστερά. Οριζόντια: από κάτω.</p>
+      <h3>Τι μπαίνει μέσα</h3>
+      <div class="grid">
+        <label>Γέμισμα${sel('fill',n.fill,[['open','Ανοιχτό'],['door','Πόρτα'],['drawers','Συρτάρια']])}</label>
+        ${n.fill==='door'?`<label>Πόρτα${sel('door',n.door,[['L','Μία, μεντεσέδες αριστερά'],['R','Μία, μεντεσέδες δεξιά'],['LR','Διπλή']])}</label>`:''}
+        ${n.fill==='drawers'?`<label>Πόσα συρτάρια<input type="number" min="1" data-nk="drawers" value="${n.drawers}"></label>`:`<label>Κινητά ράφια<input type="number" min="0" data-nk="shelves" value="${n.shelves||0}"></label>`}
+      </div>
+      <p class="note" id="dz-drw">${cell&&cell.drawer?`Συρτάρι: <b>${fmt(cell.drawer.Wd)} × ${cell.drawer.Ld} × ${cell.drawer.hd+(+s.drBotThk)}</b> (φάρδος × οδηγός × ύψος)`:''}</p>
+    </div>`;
+    // επεξεργασία χωρίσματος γονέα (ανοίγματα)
+    if(dz.sel.path.length){
+      const par=dNode(d,dz.face,dz.sel.ci,dz.sel.bi,dz.sel.path.slice(0,-1));
+      h+=`<div class="card mod"><h2>Χώρισμα ${par.split==='v'?'κάθετο':'οριζόντιο'} (${par.kids.length} κομμάτια)</h2>
+        <label>Ανοίγματα σε ${UN()} (${par.split==='v'?'από αριστερά':'από κάτω'}, κενό = ίσα)<input data-pk="sizes" value="${esc(par.sizes||'')}" placeholder="ίσα"></label></div>`;
+    }
+  }
+  // επένδυση & υλικά
+  h+=`<div class="card"><h2>Επένδυση γύρω από τον σκελετό</h2><div class="grid">
+      <label class="chk"><input type="checkbox" data-dk="cL" ${d.cL?'checked':''}> Αριστερό πλαϊνό</label>
+      <label class="chk"><input type="checkbox" data-dk="cR" ${d.cR?'checked':''}> Δεξί πλαϊνό</label>
+      <label class="chk"><input type="checkbox" data-dk="cTop" ${d.cTop?'checked':''}> Πάνω</label>
+      <label class="chk"><input type="checkbox" data-dk="cBot" ${d.cBot?'checked':''}> Κάτω</label>
+      <label>Πάχος επένδυσης${sel('casingThk',d.casingThk,ALL_THK.map(t=>[t,t+' mm']))}</label>
+      <label>Χρώμα επένδυσης<input data-dk="casingDecor" value="${esc(d.casingDecor)}"></label>
+      <label>Αέρας πόρτας πάνω/κάτω από επένδυση (mm)<input type="number" step="0.5" data-dk="clrTB" value="${d.clrTB}"></label>
+      <label>Αέρας πόρτας στα πλάγια από επένδυση (mm)<input type="number" step="0.5" data-dk="clrSide" value="${d.clrSide}"></label>
+      <label>Επένδυση πιο μπροστά από πόρτα (mm)<input type="number" step="0.5" data-dk="front" value="${d.front}"></label>
+    </div></div>
+    <div class="card"><h2>Υλικά σκελετού</h2><div class="grid">
+      <label>Πάχος κουτιών${sel('thk',d.thk,ALL_THK.map(t=>[t,t+' mm']))}</label>
+      <label>Χρώμα κουτιών<input data-dk="carcassDecor" value="${esc(d.carcassDecor)}"></label>
+      <label>Πλάτη${sel('backMode',d.backMode,[['flush','Βιδωτή (έξω μέγεθος)'],['none','Χωρίς πλάτη']])}</label>
+      ${d.backMode!=='none'?`<label>Πάχος πλάτης${sel('backThk',d.backThk,[[3,'3 mm HDF'],[5,'5 mm HDF'],[8,'8 mm μελαμίνη'],[16,'16 mm']])}</label>`:''}
+      <label>Χρώμα πορτών/μετώπων<input data-dk="doorDecor" value="${esc(d.doorDecor)}"></label>
+    </div></div>
+    <button class="btn pri" data-dz="go" style="width:100%;padding:14px;font-size:16px;margin-bottom:10px">Βγάλε τα μέτρα →</button>
+    <div class="row" style="margin-bottom:20px"><button class="btn" data-dz="dup">Αντίγραφο σχεδίου</button><button class="btn del" data-dz="del">Διαγραφή σχεδίου</button></div>`;
+  el.innerHTML=h;
+}
+function dzSummary(d,R){
+  const i=R.info;
+  return `Σκελετός: <b>${fmt(i.Ws)} × ${fmt(i.Hs)} × ${fmt(i.Ds)} mm</b> · Έξω με επένδυση: <b>${fmt(i.outer[0])} × ${fmt(i.outer[1])} × ${fmt(i.outer[2])} mm</b>`;
+}
+function dzRefresh(){ // ενημέρωση σχεδίου χωρίς να χάνεται το πληκτρολόγιο
+  const d=curDesign(); if(!d) return; const R=dGeo(d);
+  const sv=$('#dz-svg'); if(sv) sv.innerHTML=designSvg(d,R);
+  const sm=$('#dz-sum'); if(sm) sm.innerHTML=dzSummary(d,R);
+  const w=$('#dz-warn'); if(w) w.innerHTML=R.warns.map(x=>`<div class="warn">⚠ ${esc(x)}</div>`).join('');
+  const dr=$('#dz-drw'); if(dr && dz.sel){ const cl=R.cells.find(c=>c.box.fi===dz.face && c.box.ci===dz.sel.ci && c.box.bi===dz.sel.bi && c.path.join()===dz.sel.path.join());
+    dr.innerHTML = cl&&cl.drawer ? `Συρτάρι: <b>${fmt(cl.drawer.Wd)} × ${cl.drawer.Ld} × ${cl.drawer.hd+(+state.settings.drBotThk)}</b> (φάρδος × οδηγός × ύψος)` : ''; }
+}
+const numOrStr=(t)=> t.type==='number' ? (t.value===''?'':+t.value) : t.value;
+$('#t-design').addEventListener('input',e=>{
+  const t=e.target, d=curDesign(); if(!d) return;
+  if(t.dataset.dzk==='pick'){ dz.id=t.value; dz.sel=null; dz.face=0; renderDesign(); return; }
+  if(t.id==='dz-n'||t.id==='dz-sz') return;
+  const f=d.faces[dz.face];
+  if(t.dataset.dk){ const k=t.dataset.dk; let v = t.type==='checkbox'? t.checked : (['casingThk','thk','backThk'].includes(k)? +t.value : numOrStr(t));
+    d[k]=v;
+    if(k==='twoSided'){ if(v && !d.faces[1]){ const R=dGeo(d); const k2=uF(state.settings); d.faces[1]={D:d.faces[0].D, cols:[{W:r1(R.info.Ws/k2), boxes:[{H:r1(R.info.Hs/k2), node:dLeaf()}]}]}; } dz.face=0; dz.sel=null; save(); renderDesign(); return; }
+    if(k==='backMode'){ save(); renderDesign(); return; }
+  }
+  else if(t.dataset.fk){ f[t.dataset.fk]=numOrStr(t); }
+  else if(t.dataset.ck && dz.sel){ f.cols[dz.sel.ci][t.dataset.ck]=numOrStr(t); }
+  else if(t.dataset.bk && dz.sel){ f.cols[dz.sel.ci].boxes[dz.sel.bi][t.dataset.bk]=numOrStr(t); }
+  else if(t.dataset.nk && dz.sel){ dNode(d,dz.face,dz.sel.ci,dz.sel.bi,dz.sel.path)[t.dataset.nk]=numOrStr(t); }
+  else if(t.dataset.pk && dz.sel){ dNode(d,dz.face,dz.sel.ci,dz.sel.bi,dz.sel.path.slice(0,-1))[t.dataset.pk]=t.value; }
+  else if(t.dataset.k && dz.sel && ['fill','door'].includes(t.dataset.k)){ // select fill / door
+    const n=dNode(d,dz.face,dz.sel.ci,dz.sel.bi,dz.sel.path); n[t.dataset.k]=t.value;
+    if(t.dataset.k==='fill'){ if(t.value==='drawers') n.shelves=0; save(); renderDesign(); return; }
+  }
+  else if(t.dataset.k){ d[t.dataset.k] = ['casingThk','thk','backThk'].includes(t.dataset.k)? +t.value : t.value; if(t.dataset.k==='backMode'){ save(); renderDesign(); return; } }
+  save(); dzRefresh();
+});
+$('#t-design').addEventListener('click',e=>{
+  const cellEl=e.target.closest('[data-cell]');
+  if(cellEl){ const [ci,bi,p]=cellEl.dataset.cell.split('|'); dz.sel={ci:+ci,bi:+bi,path:p===''?[]:p.split('.').map(Number)}; renderDesign(); setTimeout(()=>{ const m=document.querySelector('#t-design .card.mod'); if(m) m.scrollIntoView({behavior:'smooth',block:'start'}); },50); return; }
+  const b=e.target.closest('[data-dz]'); if(!b) return; const a=b.dataset.dz; const un=state.settings.unit, kk=un==='mm'?1:0.1;
+  if(a==='new'){ const d=newDesign(state.modules.filter(m=>m.type==='design').length+1,un); state.modules.push(d); dz={id:d.id,face:0,sel:{ci:0,bi:0,path:[]}}; save(); renderDesign(); return; }
+  const d=curDesign(); if(!d) return; const f=d.faces[dz.face];
+  if(a==='face0'||a==='face1'){ dz.face=a==='face0'?0:1; dz.sel=null; }
+  if(a==='copyFront'){ d.faces[1]=JSON.parse(JSON.stringify(d.faces[0])); dz.sel=null; toast('Η πίσω όψη έγινε ίδια με τη μπροστινή'); }
+  if(a==='go'){ save(); document.querySelector('#tabs button[data-t=cut]').click(); return; }
+  if(a==='dup'){ const c=JSON.parse(JSON.stringify(d)); c.id='d'+Date.now(); c.name+=' (2)'; state.modules.push(c); dz.id=c.id; dz.sel=null; }
+  if(a==='del'){ if(b.dataset.ok!=='1'){ b.dataset.ok='1'; b.textContent='Πάτα ξανά για διαγραφή'; return; } state.modules.splice(state.modules.indexOf(d),1); dz={id:null,face:0,sel:null}; }
+  if(dz.sel){
+    const c=f.cols[dz.sel.ci];
+    if(a==='addRight'){ const H=c.boxes.reduce((x,y)=>x+(+y.H||0),0); f.cols.splice(dz.sel.ci+1,0,{W:r1(500*kk),boxes:[{H:H,node:dLeaf()}]}); dz.sel={ci:dz.sel.ci+1,bi:0,path:[]}; }
+    if(a==='addTop'){ c.boxes.splice(dz.sel.bi+1,0,{H:r1(400*kk),node:dLeaf()}); dz.sel={ci:dz.sel.ci,bi:dz.sel.bi+1,path:[]}; }
+    if(a==='delBox'){
+      if(f.cols.length===1 && c.boxes.length===1){ toast('Χρειάζεται τουλάχιστον ένα κουτί'); return; }
+      c.boxes.splice(dz.sel.bi,1); if(!c.boxes.length) f.cols.splice(dz.sel.ci,1); dz.sel=null; }
+    if(a==='splitV'||a==='splitH'){
+      const n=dNode(d,dz.face,dz.sel.ci,dz.sel.bi,dz.sel.path); const cnt=Math.max(2,Math.min(12,+($('#dz-n').value)||2));
+      const keep={fill:n.fill,door:n.door,drawers:n.drawers,shelves:n.shelves};
+      n.split=a==='splitV'?'v':'h'; n.sizes=$('#dz-sz').value||''; n.kids=[]; for(let k=0;k<cnt;k++) n.kids.push({...dLeaf(), ...(k===0?keep:{})});
+      dz.sel={...dz.sel, path:dz.sel.path.concat(0)};
+    }
+    if(a==='merge'){ const pp=dz.sel.path.slice(0,-1); const par=dNode(d,dz.face,dz.sel.ci,dz.sel.bi,pp); par.split=''; par.kids=[]; par.sizes=''; dz.sel={...dz.sel,path:pp}; }
+  }
+  save(); renderDesign();
+});
+
 function render(){
   if(cur==='project') renderProject();
+  if(cur==='design') renderDesign();
   if(cur==='cut') renderCut();
   if(cur==='drill') renderDrill();
   if(cur==='sheets') renderSheets();
