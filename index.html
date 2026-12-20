@@ -1506,7 +1506,7 @@ function renderCad(){
     </div>
   </div>
   <button class="btn pri" data-cz="go" style="width:100%;padding:14px;font-size:16px;margin:4px 0 10px">Βγάλε τα μέτρα →</button>
-  <div class="row" style="margin-bottom:20px"><button class="btn" data-cz="dupd">Αντίγραφο σχεδίου</button><button class="btn del" data-cz="deld">Διαγραφή σχεδίου</button></div>`;
+  <div class="row" style="margin-bottom:20px"><button class="btn" data-cz="dupd">Αντίγραφο σχεδίου</button><button class="btn" data-cz="export">Αντιγραφή σχεδίου (για αποστολή)</button><button class="btn" data-cz="import">Επικόλληση σχεδίου</button><button class="btn del" data-cz="deld">Διαγραφή σχεδίου</button></div>`;
   cadPointer(); renderCadPanel(); requestAnimationFrame(drawCad);
 }
 const czUndo={};
@@ -1760,6 +1760,9 @@ $('#t-design').addEventListener('click',e=>{
   if(a==='fit'){ cz.zoom=1; cz.panX=0; cz.panY=0; drawCad(); return; }
   if(a==='test'){ cz.test=!cz.test; if(!cz.test){ cz.open.clear(); } cz.sel=null; renderCad(); if(!cz.test) animDrawers(); else toast('Πάτα ένα συρτάρι για να ανοίξει'); return; }
   if(a==='go'){ save(); document.querySelector('#tabs button[data-t=cut]').click(); return; }
+  if(a==='export'){ const js='MELAMINI-SXEDIO:'+JSON.stringify({name:d.name,qty:d.qty,pieces:d.pieces.map(q=>{ const o={}; for(const k in q){ const v=q[k]; o[k]= typeof v==='number'? Math.round(v*10)/10 : v; } return o; })}); copyText(js); toast('Αντιγράφηκε — επικόλλησέ το στη συζήτηση'); return; }
+  if(a==='import'){ const box=document.createElement('div'); box.className='card'; box.innerHTML='<p class="note">Επικόλλησε εδώ το σχέδιο και πάτα «Φόρτωση».</p><textarea id="imp-ta"></textarea><div class="row" style="margin-top:6px"><button class="btn pri" id="imp-ok">Φόρτωση</button></div>'; $('#cz-panel').prepend(box);
+    $('#imp-ok').onclick=()=>{ try{ const t=$('#imp-ta').value.trim().replace(/^MELAMINI-SXEDIO:/,''); const o=JSON.parse(t); const c=newCad(1); c.name=o.name||'Σχέδιο'; c.qty=o.qty||1; c.pieces=o.pieces||[]; state.modules.push(c); cz.id=c.id; cz.sel=null; save(); renderCad(); toast('Φορτώθηκε'); }catch(e){ toast('Δεν διαβάστηκε το σχέδιο'); } }; return; }
   if(a==='dupd'){ const c=JSON.parse(JSON.stringify(d)); c.id='c'+Date.now(); c.name+=' (2)'; state.modules.push(c); cz.id=c.id; cz.sel=null; save(); renderCad(); return; }
   if(a==='deld'){ if(bt.dataset.ok!=='1'){ bt.dataset.ok='1'; bt.textContent='Πάτα ξανά για διαγραφή'; return; } state.modules.splice(state.modules.indexOf(d),1); cz.id=null; cz.sel=null; save(); renderCad(); return; }
   cadAction(a);
