@@ -1251,7 +1251,7 @@ function cadPointer(){
   };
   cv.onpointermove=e=>{ if(!pts.has(e.pointerId)) return; const p=pos(e); pts.set(e.pointerId,p);
     if(pinch && pts.size===2){ const [a,b]=[...pts.values()]; cz.zoom=Math.max(0.3,Math.min(8,pinch.z*Math.hypot(a[0]-b[0],a[1]-b[1])/pinch.d)); drawCad(); return; }
-    if(!drag) return; const dx=p[0]-drag.start[0], dy=p[1]-drag.start[1]; if(Math.abs(dx)+Math.abs(dy)>4) moved=true; if(!moved) return;
+    if(!drag) return; const dx=p[0]-drag.start[0], dy=p[1]-drag.start[1]; if(Math.abs(dx)+Math.abs(dy)>4){ if(!moved && drag.mode==='move'){ pushUndo(curCad()); const pc=drag.pc; Object.assign(pc,drag.o); } moved=true; } if(!moved) return;
     if(drag.mode==='rot'){ cz.yaw=drag.yaw+dx*0.01; cz.pitch=Math.max(-1.4,Math.min(1.4,drag.pitch+dy*0.01)); }
     else if(drag.mode==='pan'){ cz.panX=drag.panX+dx; cz.panY=drag.panY+dy; }
     else { const [a1,a2]=DRAG_AX[cz.view]; const d=curCad(); const pc=drag.pc;
@@ -1277,8 +1277,11 @@ function renderCad(){
       <button class="btn" data-cz="new">+ Νέο</button></div>
     <div class="row" style="gap:6px;margin-bottom:6px">${V('3d','3D')}${V('top','Κάτοψη')}${V('front','Πρόσοψη')}${V('side','Πλάγια')}
       <button class="btn" data-cz="zin">＋</button><button class="btn" data-cz="zout">－</button><button class="btn" data-cz="fit">Κέντρο</button></div>
-    <canvas id="cz-cv" style="width:100%;height:min(62vh,560px);display:block;border:1px solid var(--line);border-radius:8px;touch-action:none;background:#fffdf9"></canvas>
-    <div class="row" style="gap:6px;margin-top:8px">
+    <canvas id="cz-cv" style="width:100%;height:min(48vh,560px);display:block;border:1px solid var(--line);border-radius:8px;touch-action:none;background:#fffdf9"></canvas>
+    <div id="cz-actbar" class="row" style="gap:6px;margin-top:8px"></div>
+    <div id="cz-panel" style="margin-top:8px"></div>
+    <h3 style="margin-top:10px">Πρόσθεσε</h3>
+    <div class="row" style="gap:6px">
       <button class="btn pri" data-cz="p_box">+ Κουτί</button>
       <button class="btn" data-cz="p_h">+ Οριζόντιο</button>
       <button class="btn" data-cz="p_v">+ Όρθιο πλαϊνό</button>
@@ -1288,12 +1291,24 @@ function renderCad(){
       <button class="btn" data-cz="p_casing">+ Επένδυση γύρω</button>
     </div>
   </div>
-  <div id="cz-panel"></div>
   <button class="btn pri" data-cz="go" style="width:100%;padding:14px;font-size:16px;margin:4px 0 10px">Βγάλε τα μέτρα →</button>
   <div class="row" style="margin-bottom:20px"><button class="btn" data-cz="dupd">Αντίγραφο σχεδίου</button><button class="btn del" data-cz="deld">Διαγραφή σχεδίου</button></div>`;
   cadPointer(); renderCadPanel(); requestAnimationFrame(drawCad);
 }
+const czUndo={};
+function pushUndo(d){ const st=czUndo[d.id]=czUndo[d.id]||[]; const js=JSON.stringify(d.pieces); if(st[st.length-1]!==js){ st.push(js); if(st.length>60) st.shift(); } }
+function doUndo(){ const d=curCad(); if(!d) return; const st=czUndo[d.id]||[]; if(!st.length){ toast('Δεν υπάρχει κάτι να αναιρέσεις'); return; }
+  d.pieces=JSON.parse(st.pop()); if(!d.pieces.find(q=>q.id===cz.sel)) cz.sel=null; save(); renderCadPanel(); drawCad(); toast('Αναίρεση'); }
+function delSelected(){ const d=curCad(); if(!d||!cz.sel){ toast('Πάτα πρώτα ένα κομμάτι στο σχέδιο'); return; } pushUndo(d); d.pieces=d.pieces.filter(q=>q.id!==cz.sel); cz.sel=null; save(); renderCadPanel(); drawCad(); toast('Διαγράφηκε — «Αναίρεση» για επαναφορά'); }
+function renderActBar(){
+  const el=$('#cz-actbar'); if(!el) return; const d=curCad(); const p=d&&d.pieces.find(q=>q.id===cz.sel); const n=(czUndo[d&&d.id]||[]).length;
+  el.innerHTML=`<button class="btn" data-cz="undo" ${n?'':'disabled'}>↶ Αναίρεση</button>
+    <button class="btn del" data-cz="delsel" ${p?'':'disabled'}>Διαγραφή${p?' «'+esc(p.name)+'»':''}</button>
+    ${p&&p.grp&&d.pieces.filter(q=>q.grp===p.grp).length>1?`<button class="btn del" data-cz="delg">Διαγραφή όλου του κουτιού</button>`:''}
+    ${p?`<button class="btn" data-cz="dup">Αντίγραφο</button><button class="btn" data-cz="unsel">Τέλος επιλογής</button>`:''}`;
+}
 function renderCadPanel(){
+  renderActBar();
   const el=$('#cz-panel'); if(!el) return; const d=curCad(); const un=UN();
   const b=cadBBox(d.pieces);
   let h='';
@@ -1307,6 +1322,22 @@ function renderCadPanel(){
       <label>Θέση${sel('nbP','right',[['right','Δεξιά από τα υπάρχοντα'],['top','Πάνω από τα υπάρχοντα'],['back','Πίσω (πλάτη με πλάτη)'],['origin','Στην αρχή']])}</label>
     </div><div class="row" style="margin-top:8px"><button class="btn pri" data-cz="mkbox">Βάλε το κουτί</button><button class="btn" data-cz="cancel">Άκυρο</button></div>
     <p class="note">Όρθια ανάμεσα σε πάνω & κάτω, πλάτη βιδωτή στο έξω μέγεθος, βάθος κομματιών = βάθος − πλάτη.</p></div>`;
+  }
+  if(cz.panel==='newpiece'){
+    const t=cz.newType; const sp=d.pieces.find(q=>q.id===cz.sel);
+    const lab={h:'Οριζόντιο κομμάτι (πάτος, καπάκι, ράφι)', v:'Όρθιο πλαϊνό (πλαϊνό, χώρισμα)', f:'Όρθιο μετωπικό (πλάτη, πόρτα, ποδιά)', block:'Τάκος / μικρό κομμάτι'}[t];
+    const df={h:[600,400,16], v:[400,720,16], f:[600,720,16], block:[100,100,16]}[t];
+    const n1={h:'Φάρδος (αριστερά→δεξιά)', v:'Βάθος (μπρος→πίσω)', f:'Φάρδος (αριστερά→δεξιά)', block:'Φάρδος'}[t];
+    const n2={h:'Βάθος (μπρος→πίσω)', v:'Ύψος (κάτω→πάνω)', f:'Ύψος (κάτω→πάνω)', block:'Βάθος'}[t];
+    h+=`<div class="card mod"><h2>Νέο: ${lab}</h2><div class="grid">
+      <label>${n1} (${un})<input id="np-a" type="number" inputmode="decimal" value="${toU(df[0])}"></label>
+      <label>${n2} (${un})<input id="np-b" type="number" inputmode="decimal" value="${toU(df[1])}"></label>
+      <label>Πάχος${sel('npT',df[2],ALL_THK.map(x=>[x,x+' mm']))}</label>
+      <label>Τι είναι${sel('npR',t==='block'?'block':'carcass',Object.entries(CAD_ROLES).map(([k,v])=>[k,v.label]))}</label>
+      <label>Πού να μπει${sel('npP',sp?'top':'origin',[['top','Πάνω από'],['under','Κάτω από'],['right','Δεξιά από'],['left','Αριστερά από'],['front','Μπροστά από'],['back','Πίσω από'],['inside','Μέσα, κάτω-αριστερά-μπροστά γωνία'],['origin','Στην αρχή του σχεδίου']])}</label>
+      <label>Σε σχέση με${sel('npRef',sp?'sel':'all',[...(sp?[['sel','το επιλεγμένο: '+sp.name]]:[]),['all','όλο το σχέδιο']])}</label>
+    </div><div class="row" style="margin-top:8px"><button class="btn pri" data-cz="mkpiece">Βάλε το κομμάτι</button><button class="btn" data-cz="cancel">Άκυρο</button></div>
+    <p class="note">Μετά το μετακινείς με σύρσιμο στην κάτοψη/πρόσοψη/πλάγια ή γράφεις ακριβή θέση.</p></div>`;
   }
   if(cz.panel==='casing'){
     const skb=cadBBox(d.pieces.filter(q=>q.role!=='casing'&&q.role!=='block'));
@@ -1343,10 +1374,7 @@ function renderCadPanel(){
         <button class="btn" data-cz="nudge_y_-">μπρος</button><button class="btn" data-cz="nudge_y_+">πίσω</button>
         <span class="note">ανά 1 ${un}</span></div>
       <div class="row" style="margin-top:8px;gap:6px">
-        <button class="btn" data-cz="dup">Αντίγραφο</button>
         ${inGrp?`<button class="btn" data-cz="door">Πόρτα στο κουτί</button><button class="btn" data-cz="door2">Διπλή πόρτα</button><button class="btn" data-cz="drw">Συρτάρια στο κουτί</button><button class="btn" data-cz="shelf">Ράφι στο κουτί</button><button class="btn" data-cz="divd">Χώρισμα στο κουτί</button>`:''}
-        <button class="btn del" data-cz="delp">Διαγραφή</button>
-        ${inGrp?`<button class="btn del" data-cz="delg">Διαγραφή κουτιού</button>`:''}
       </div>
       ${inGrp?`<div class="row" style="margin-top:6px"><label style="flex-direction:row;align-items:center;gap:6px">Πόσα συρτάρια/ράφια <input id="cz-n" type="number" value="2" style="width:70px"></label></div>`:''}
     </div>`;
@@ -1368,13 +1396,32 @@ function cadAction(a){
   const d=curCad(); const s=state.settings, un=state.settings.unit; const b=cadBBox(d.pieces);
   const p=d.pieces.find(q=>q.id===cz.sel); const g=+s.gap, Td=+s.doorThk;
   const place=(np)=>{ d.pieces.push(np); cz.sel=np.id; };
-  if(a==='p_h') place(cadPiece({name:'Οριζόντιο', role:'carcass', x:b.x0, y:b.y0, z:d.pieces.length?b.z1:0, sx:d.pieces.length?b.x1-b.x0:1000, sy:d.pieces.length?b.y1-b.y0:600, sz:16}));
-  if(a==='p_v') place(cadPiece({name:'Όρθιο', role:'carcass', x:d.pieces.length?b.x1:0, y:b.y0, z:b.z0, sx:16, sy:d.pieces.length?b.y1-b.y0:600, sz:d.pieces.length?Math.max(100,b.z1-b.z0):720}));
-  if(a==='p_f') place(cadPiece({name:'Μετωπικό', role:'carcass', x:b.x0, y:d.pieces.length?b.y0-16:0, z:b.z0, sx:d.pieces.length?b.x1-b.x0:600, sy:16, sz:d.pieces.length?Math.max(100,b.z1-b.z0):720}));
-  if(a==='p_block') place(cadPiece({name:'Τάκος', role:'block', x:b.x0, y:b.y0, z:d.pieces.length?b.z0-16:0, sx:100, sy:100, sz:16}));
+  if(['p_h','p_v','p_f','p_block'].includes(a)){ cz.panel='newpiece'; cz.newType=a.slice(2); renderCadPanel(); const el=$('#cz-panel'); if(el) el.scrollIntoView({behavior:'smooth',block:'nearest'}); return; }
+  if(a==='undo'){ doUndo(); return; }
+  if(a==='delsel'){ delSelected(); return; }
+  if(a==='unsel'){ cz.sel=null; renderCadPanel(); drawCad(); return; }
+  if(a==='mkpiece'){
+    pushUndo(d);
+    const t=cz.newType; const A=fromU($('#np-a').value), B=fromU($('#np-b').value);
+    const T=+document.querySelector('[data-k=npT]').value, role=document.querySelector('[data-k=npR]').value;
+    const P=document.querySelector('[data-k=npP]').value, ref=document.querySelector('[data-k=npRef]').value;
+    if(!(A>0&&B>0)){ toast('Γράψε μέτρα'); return; }
+    let sx,sy,sz; if(t==='h'||t==='block'){ sx=A; sy=B; sz=T; } else if(t==='v'){ sx=T; sy=A; sz=B; } else { sx=A; sy=T; sz=B; }
+    const sp=d.pieces.find(q=>q.id===cz.sel);
+    const R = ref==='sel'&&sp ? {x0:sp.x,y0:sp.y,z0:sp.z,x1:sp.x+sp.sx,y1:sp.y+sp.sy,z1:sp.z+sp.sz} : (d.pieces.length? b : {x0:0,y0:0,z0:0,x1:0,y1:0,z1:0});
+    let x=R.x0,y=R.y0,z=R.z0;
+    if(P==='top') z=R.z1; if(P==='under') z=R.z0-sz; if(P==='right') x=R.x1; if(P==='left') x=R.x0-sx;
+    if(P==='front') y=R.y0-sy; if(P==='back') y=R.y1;
+    if(P==='inside'){ if(sp&&sp.grp&&ref==='sel'){ const G=grpBox(d,sp.grp); x=G.bb.x0+G.T; z=G.bb.z0+G.Tb; y=G.yi0; } }
+    if(P==='origin'){ x=0;y=0;z=0; }
+    const r=CAD_ROLES[role]; const nm={h:'Οριζόντιο',v:'Όρθιο',f:'Μετωπικό',block:'Τάκος'}[t];
+    const np=cadPiece({name: role==='carcass'||role==='block' ? nm : r.label, role, x,y,z,sx,sy,sz});
+    d.pieces.push(np); cz.sel=np.id; cz.panel=''; save(); renderCadPanel(); drawCad(); return;
+  }
   if(a==='p_box'){ cz.panel='box'; cz.sel=null; renderCadPanel(); return; }
   if(a==='p_casing'){ if(!d.pieces.length){ toast('Βάλε πρώτα κουτιά'); return; } cz.panel='casing'; cz.sel=null; renderCadPanel(); return; }
   if(a==='cancel'){ cz.panel=''; }
+  if(['mirror','mkbox','mkcasing','delg','dup','door','door2','drw','shelf','divd'].includes(a) || a.startsWith('nudge_')) pushUndo(d);
   if(a==='mirror'){
     const sk=d.pieces.filter(q=>q.role!=='casing' && q.role!=='block'); if(!sk.length){ toast('Βάλε πρώτα κουτιά'); return; }
     const bb=cadBBox(sk.filter(q=>q.role==='carcass'||q.role==='back')); const gm={};
@@ -1478,6 +1525,13 @@ $('#t-design').addEventListener('input',e=>{
   save(); drawCad();
 });
 window.addEventListener('resize',()=>{ if(cur==='design') drawCad(); });
+$('#t-design').addEventListener('focusin',e=>{ const t=e.target; if(t.dataset && (t.dataset.pk2 || t.dataset.k==='role' || t.dataset.k==='hinge')){ const d=curCad(); if(d) pushUndo(d); } });
+document.addEventListener('keydown',e=>{
+  if(cur!=='design') return; const tg=(e.target.tagName||'').toLowerCase(); if(tg==='input'||tg==='select'||tg==='textarea') return;
+  if(e.key==='Delete'||e.key==='Backspace'){ e.preventDefault(); delSelected(); }
+  if((e.ctrlKey||e.metaKey) && (e.key==='z'||e.key==='Z')){ e.preventDefault(); doUndo(); }
+  if(e.key==='Escape'){ cz.sel=null; cz.panel=''; renderCadPanel(); drawCad(); }
+});
 
 /* --- (σχέδιο παλιό) --- */
 /* ===== UI ΣΧΕΔΙΟΥ ===== */
