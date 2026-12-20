@@ -508,7 +508,8 @@ const CAD_ROLES = {
   front:  {label:'Μέτωπο συρταριού', decor:'Χρώμα', thk:18, edges:[2,2,2,2]},
   back:   {label:'Πλάτη', decor:'Λευκό', thk:8, edges:[0,0,0,0]},
   drawer: {label:'Κουτί συρταριού', decor:'Λευκό', thk:16, edges:[1,0,0,0]},
-  block:  {label:'Τάκος', decor:'Λευκό', thk:16, edges:[0,0,0,0]}
+  block:  {label:'Τάκος', decor:'Λευκό', thk:16, edges:[0,0,0,0]},
+  leg:    {label:'Μεταλλικό πόδι', decor:'Μέταλλο', thk:40, edges:[0,0,0,0]}
 };
 let _pid=0; const pid=()=> 'p'+Date.now().toString(36)+(_pid++);
 function newCad(n){ return {id:'c'+Date.now()+Math.floor(Math.random()*1000), type:'cad', name:'Σχέδιο '+n, qty:1, pieces:[], ovr:{}}; }
@@ -531,7 +532,11 @@ function cadBox(x,y,z,W,H,D,T,bT,decor){
 }
 function genCad(m,s){
   const P=[], warns=[], doorsList=[], merged={}; const q=+m.qty||1;
+  const hw={runners:{}, legs:{}};
+  const seenDr=new Set();
   (m.pieces||[]).forEach(p=>{
+    if(p.drw && !seenDr.has(p.drw) && p.runner){ seenDr.add(p.drw); hw.runners[p.runner]=(hw.runners[p.runner]||0)+q; }
+    if(p.role==='leg'){ const dd=[p.sx,p.sy,p.sz].sort((a,b)=>a-b); const k=p.name+': '+fmt(dd[2])+'mm, προφίλ '+fmt(dd[1])+'×'+fmt(dd[0]); hw.legs[k]=(hw.legs[k]||0)+q; return; }
     const d=[+p.sx,+p.sy,+p.sz]; if(d.some(v=>!(v>0))){ warns.push(p.name+': μηδενική ή αρνητική διάσταση.'); return; }
     const srt=[...d].sort((a,b)=>b-a); const thk=r1(srt[2]), L=r1(srt[0]), W=r1(srt[1]);
     const role=CAD_ROLES[p.role]||CAD_ROLES.carcass;
@@ -542,14 +547,18 @@ function genCad(m,s){
       doorsList.push({n:1, w:r1(w), h:r1(h), pos, sidePos:pos, sides:[p.hinge==='R'?'Δ':'Α'], spanWarn:(pos[pos.length-1]-pos[0])<=w, overlay:'cad'}); }
   });
   const b=cadBBox(m.pieces||[]);
-  return {parts:P, warns, doorsList, info:{nd:0, bbox:b}};
+  return {parts:P, warns, doorsList, hw, info:{nd:0, bbox:b}};
 }
 
 /* Συγκέντρωση όλων */
 function computeAll(state){
-  const s=state.settings; const all=[]; const warns=[]; const doors=[];
+  const s=state.settings; const all=[]; const warns=[]; const doors=[]; const hw={runners:{},legs:{},hinges:0};
   state.modules.forEach((m,mi)=>{
     const r=genParts(m,s);
+    if(r.hw){ for(const k in r.hw.runners) hw.runners[k]=(hw.runners[k]||0)+r.hw.runners[k]; for(const k in r.hw.legs) hw.legs[k]=(hw.legs[k]||0)+r.hw.legs[k]; }
+    else { // κουτιά/ντουλάπες: συρτάρια από τα κομμάτια
+      const bot=r.parts.find(p=>p.name.endsWith('Συρτάρι: πάτος')), side=r.parts.find(p=>p.name.endsWith('Συρτάρι: πλαϊνό'));
+      if(bot&&side){ const run = s.drBuild==='fbBetween'? side.L : side.L+2*(+s.drThk); hw.runners[run]=(hw.runners[run]||0)+bot.qty; } }
     r.parts.forEach(p=>all.push({...p, mod:m.name, mid:m.id}));
     r.warns.forEach(w=>warns.push(m.name+': '+w));
     if(r.doorsList) r.doorsList.forEach(d=>doors.push({...d, mod:m.name, qty:+m.qty||1}));
@@ -586,7 +595,8 @@ function computeAll(state){
     g.pack=pack(g.parts.map(p=>({L:p.cL,W:p.cW,qty:p.qty,name:p.name,mod:p.mod,label:p.label})), SL, SW, +s.kerf, +s.trim, allowRot);
     if(g.pack.over.length) warns.push(g.name+': '+g.pack.over.length+' κομμάτια δεν χωράνε στο φύλλο '+SL+'×'+SW+(s.grain&&!g.back?' (με κλειδωμένα νερά)':'')+'.');
   });
-  return {all,groups,pvc,warns,doors};
+  doors.forEach(dd=>{ hw.hinges += dd.pos.length*dd.n*(dd.qty||1); });
+  return {all,groups,pvc,warns,doors,hw};
 }
 </script>
 
@@ -811,6 +821,9 @@ function renderCut(){
   h+=`<div class="card"><h2>Σύνολα</h2><div class="kpi">`;
   Object.values(R.groups).forEach(g=>{ h+=`<div><span>${esc(g.name)}</span><b>${fmt(g.area)} m²</b><span>${g.pack.sheets.length} φύλλ${g.pack.sheets.length===1?'ο':'α'} ${g.SL}×${g.SW}</span></div>`; });
   Object.keys(R.pvc).sort().forEach(t=>{ h+=`<div><span>PVC ${String(t).replace('.',',')}mm</span><b>${fmt(R.pvc[t])} m</b><span>μαζί με +${s.pvcExtra}mm/πλευρά</span></div>`; });
+  Object.keys(R.hw.runners).sort((a,b)=>a-b).forEach(k=>{ h+=`<div><span>Οδηγοί συρταριού ${k}mm</span><b>${R.hw.runners[k]} ζεύγη</b><span>κενό ${s.drClear}mm συνολικά</span></div>`; });
+  if(R.hw.hinges) h+=`<div><span>Μεντεσέδες</span><b>${R.hw.hinges} τεμ.</b><span>Ø35 χωνευτοί</span></div>`;
+  Object.keys(R.hw.legs).forEach(k=>{ h+=`<div><span>Μέταλλο · ${esc(k)}</span><b>${R.hw.legs[k]} τεμ.</b><span>δεν μπαίνει στη λίστα κοπής</span></div>`; });
   h+=`</div><div class="row" style="margin-top:10px"><button class="btn pri" id="pdfBtn">Κατέβασμα PDF</button><button class="btn" id="copyList">Αντιγραφή λίστας για κοπτήριο</button></div></div>`;
   h+=`<div class="legend"><span><i style="background:#d4d0c8"></i>χωρίς PVC</span><span><i style="background:var(--thin)"></i>λεπτό ${s.pvcThin}mm</span><span><i style="background:var(--thick)"></i>χοντρό ${s.pvcThick}mm</span><span>Πάτα πλευρά για αλλαγή · πάνω πλευρά = μπροστινό χείλος</span></div>`;
   Object.values(R.groups).forEach(g=>{
@@ -1010,7 +1023,7 @@ function buildReportPages(){
   function font(size,w){ ctx.font=`${w||400} ${size}px ${F}`; }
   function text(t,x,yy,size,w,color,align){ font(size,w); ctx.fillStyle=color||'#1f2328'; ctx.textAlign=align||'left'; ctx.textBaseline='alphabetic'; ctx.fillText(String(t),x,yy); }
   function fit(t,wd,size,w){ font(size,w); t=String(t); if(ctx.measureText(t).width<=wd) return t; while(t.length>1 && ctx.measureText(t+'…').width>wd) t=t.slice(0,-1); return t+'…'; }
-  function h2(t){ need(150); y+=24; text(t,M,y+30,30,700); y+=44; ctx.fillStyle='#b4531a'; ctx.fillRect(M,y,CW,3); y+=18; }
+  function h2(t){ need(210); y+=24; text(t,M,y+30,30,700); y+=44; ctx.fillStyle='#b4531a'; ctx.fillRect(M,y,CW,3); y+=18; }
   function line(t,size,w,color){ need(size*1.6); text(t,M,y+size,size,w,color); y+=size*1.55; }
 
   newPage();
@@ -1022,6 +1035,32 @@ function buildReportPages(){
   h2('Σύνολα');
   Object.values(RR.groups).forEach(g=> line(`${g.name}:  ${fmt(g.area)} m²  ·  ${g.pack.sheets.length} φύλλ${g.pack.sheets.length===1?'ο':'α'} ${g.SL}×${g.SW}`,22,500));
   Object.keys(RR.pvc).sort().forEach(t=> line(`PVC ${String(t).replace('.',',')}mm:  ${fmt(RR.pvc[t])} m  (με +${s.pvcExtra}mm ανά πλευρά)`,22,500));
+  const hwL=[];
+  Object.keys(RR.hw.runners).sort((a,b)=>a-b).forEach(k=>hwL.push(`Οδηγοί συρταριού ${k}mm: ${RR.hw.runners[k]} ζεύγη`));
+  if(RR.hw.hinges) hwL.push(`Μεντεσέδες Ø35: ${RR.hw.hinges} τεμ.`);
+  Object.keys(RR.hw.legs).forEach(k=>hwL.push(`Μέταλλο · ${k}: ${RR.hw.legs[k]} τεμ.`));
+  if(hwL.length){ h2('Εξαρτήματα & μέταλλα'); hwL.forEach(t=>line(t,22,500)); }
+  // σχέδια
+  state.modules.filter(m=>m.type==='cad' && (m.pieces||[]).length).forEach(m=>{
+    const bb=cadBBox(m.pieces);
+    h2(`Σχέδιο: ${m.name}`);
+    line(`Έξω διαστάσεις: φάρδος ${fmt(bb.x1-bb.x0)} × βάθος ${fmt(bb.y1-bb.y0)} × ύψος ${fmt(bb.z1-bb.z0)} mm · τεμάχια ${m.qty}`,19,500,'#6b7280');
+    const shot=(view,w,hh,label)=>{ const c=document.createElement('canvas'); c.width=w; c.height=hh; const cx2=c.getContext('2d');
+      renderCadScene(cx2,w,hh,m,{view,yaw:-0.75,pitch:0.42,zoom:1,panX:0,panY:0,sel:null,offsets:{},overlay:false});
+      cx2.fillStyle='#1f2328'; cx2.font='600 22px '+F; cx2.textAlign='left'; cx2.fillText(label,14,30); return c; };
+    const big=shot('3d',CW,620,'3D'); need(630); ctx.drawImage(big,M,y); ctx.strokeStyle='#e3e1dc'; ctx.strokeRect(M,y,CW,620); y+=636;
+    const half=(CW-16)/2;
+    const a1=shot('front',half,380,'Πρόσοψη'), a2=shot('side',half,380,'Πλάγια (δεξιά)');
+    need(390); ctx.drawImage(a1,M,y); ctx.strokeRect(M,y,half,380); ctx.drawImage(a2,M+half+16,y); ctx.strokeRect(M+half+16,y,half,380); y+=396;
+    const a3=shot('top',half,380,'Κάτοψη');
+    need(390); ctx.drawImage(a3,M,y); ctx.strokeRect(M,y,half,380);
+    // λίστα κομματιών του σχεδίου δίπλα στην κάτοψη
+    const rr=genCad(m,s); let ty=y+30; const tx=M+half+30;
+    text('Κομμάτια σχεδίου',tx,ty,20,700); ty+=30;
+    rr.parts.slice(0,12).forEach(pp=>{ text(fit(`${pp.qty}× ${pp.name}  ${fmt(pp.L)}×${fmt(pp.W)}×${fmt(pp.thk)}`,half-40,17,400),tx,ty,17,400); ty+=25; });
+    if(rr.parts.length>12) text(`… και ${rr.parts.length-12} ακόμα (στη λίστα κοπής)`,tx,ty,16,400,'#6b7280');
+    y+=396;
+  });
 
   const cols=[['Κουτί',220],['Κομμάτι',270],['Μήκος',115],['Πλάτος',115],['Τεμ.',70],['PVC',260]];
   function tableHead(){ need(44); ctx.fillStyle='#f3efe8'; ctx.fillRect(M,y,CW,40); let x=M+10; cols.forEach(([n,w])=>{ text(n,x,y+27,18,700,'#6b7280'); x+=w; }); y+=40; }
@@ -1133,33 +1172,31 @@ function decorColor(dec,role){
   if(/λευκ|white|ασπρ/.test(d)) return [246,244,238];
   if(/γκρι|grey|gray|ανθρακ/.test(d)) return [150,150,150];
   if(/μαυρ|black/.test(d)) return [60,60,60];
+  if(role==='leg'||/μέταλλ|μεταλλ|metal/.test(d)) return [78,82,88];
   return [201,162,122];
 }
 /* μετασχηματισμός όψης: επιστρέφει [X, U(πάνω), D(βάθος: μεγαλύτερο = πιο μακριά)] */
-function viewFn(v){
+function viewFn(v,V){ V=V||cz;
   if(v==='top') return (x,y,z)=>[x, y, -z];
   if(v==='front') return (x,y,z)=>[x, z, y];
   if(v==='side') return (x,y,z)=>[y, z, -x];
-  const cy=Math.cos(cz.yaw), sy=Math.sin(cz.yaw), cp=Math.cos(cz.pitch), sp=Math.sin(cz.pitch);
+  const cy=Math.cos(V.yaw), sy=Math.sin(V.yaw), cp=Math.cos(V.pitch), sp=Math.sin(V.pitch);
   return (x,y,z)=>{ const x1=x*cy - y*sy, y1=x*sy + y*cy; return [x1, z*cp + y1*sp, y1*cp - z*sp]; };
 }
-function drawCad(){
-  const cv=$('#cz-cv'); if(!cv) return; const d=curCad(); if(!d) return;
-  const dpr=window.devicePixelRatio||1, Wc=cv.clientWidth, Hc=cv.clientHeight;
-  if(cv.width!==Math.round(Wc*dpr)||cv.height!==Math.round(Hc*dpr)){ cv.width=Math.round(Wc*dpr); cv.height=Math.round(Hc*dpr); }
-  const ctx=cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,Wc,Hc);
+function renderCadScene(ctx,Wc,Hc,d,V){
   ctx.fillStyle='#fffdf9'; ctx.fillRect(0,0,Wc,Hc);
-  const ps=d.pieces; czPolys=[];
-  if(!ps.length){ ctx.fillStyle='#8a8378'; ctx.font='15px system-ui'; ctx.textAlign='center'; ctx.fillText('Πρόσθεσε κομμάτια ή ένα κουτί από κάτω',Wc/2,Hc/2); return; }
-  const b=cadBBox(ps); const cx=(b.x0+b.x1)/2, cy=(b.y0+b.y1)/2, czz=(b.z0+b.z1)/2;
-  const f=viewFn(cz.view);
+  const offs=V.offsets||{};
+  const ps=d.pieces.map(p=> offs[p.drw] ? {...p, y:p.y+offs[p.drw]} : p); const polys=[]; let proj=null;
+  if(!ps.length){ ctx.fillStyle='#8a8378'; ctx.font='15px system-ui'; ctx.textAlign='center'; ctx.fillText('Πρόσθεσε κομμάτια ή ένα κουτί από κάτω',Wc/2,Hc/2); return {polys,proj}; }
+  const b=cadBBox(d.pieces); const cx=(b.x0+b.x1)/2, cy=(b.y0+b.y1)/2, czz=(b.z0+b.z1)/2;
+  const f=viewFn(V.view,V);
   // κλίμακα από τις γωνίες του bbox
   let mnX=Infinity,mxX=-Infinity,mnU=Infinity,mxU=-Infinity;
   for(const X of [b.x0,b.x1]) for(const Y of [b.y0,b.y1]) for(const Z of [b.z0,b.z1]){ const r=f(X-cx,Y-cy,Z-czz); mnX=Math.min(mnX,r[0]); mxX=Math.max(mxX,r[0]); mnU=Math.min(mnU,r[1]); mxU=Math.max(mxU,r[1]); }
-  const sc=Math.min((Wc*0.82)/Math.max(1,mxX-mnX),(Hc*0.78)/Math.max(1,mxU-mnU))*cz.zoom;
+  const sc=Math.min((Wc*0.82)/Math.max(1,mxX-mnX),(Hc*0.78)/Math.max(1,mxU-mnU))*V.zoom;
   const ocx=(mnX+mxX)/2, ocu=(mnU+mxU)/2;
-  const S=(r)=>[Wc/2+cz.panX+(r[0]-ocx)*sc, Hc/2+cz.panY-(r[1]-ocu)*sc];
-  czProj={f,cx,cy,czz,sc,ocx,ocu,Wc,Hc};
+  const S=(r)=>[Wc/2+V.panX+(r[0]-ocx)*sc, Hc/2+V.panY-(r[1]-ocu)*sc];
+  proj={f,cx,cy,czz,sc,ocx,ocu,Wc,Hc};
   // σειρά σχεδίασης: τοπολογική ταξινόμηση κουτιών με διαχωριστικό άξονα (τα πιο μακρινά πρώτα)
   const vdir=[f(1,0,0)[2], f(0,1,0)[2], f(0,0,1)[2]];
   const AX=[['x','sx'],['y','sy'],['z','sz']];
@@ -1208,25 +1245,153 @@ function drawCad(){
   faces.sort((a,b)=> a.r-b.r || b.dep-a.dep);
   const light=[0.35,-0.55,0.75];
   faces.forEach(fc=>{
-    const base=decorColor(fc.p.decor,fc.p.role); const sel=cz.sel===fc.p.id;
-    const k = cz.view==='3d' ? 0.72+0.28*Math.max(0, fc.n[0]*light[0]+fc.n[1]*light[1]+fc.n[2]*light[2]) : 1;
+    const base=decorColor(fc.p.decor,fc.p.role); const sel=V.sel===fc.p.id;
+    const k = V.view==='3d' ? 0.72+0.28*Math.max(0, fc.n[0]*light[0]+fc.n[1]*light[1]+fc.n[2]*light[2]) : 1;
     let col=base.map(c=>Math.round(c*k));
     if(sel) col=[Math.round(col[0]*0.6+251*0.4),Math.round(col[1]*0.6+190*0.4),Math.round(col[2]*0.6+150*0.4)];
     ctx.beginPath(); fc.pts.forEach((q,i)=> i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])); ctx.closePath();
     ctx.fillStyle=`rgb(${col})`; ctx.fill();
     ctx.lineWidth = sel?2.2:1; ctx.strokeStyle = sel?'#b4531a':'rgba(70,60,50,.55)'; ctx.stroke();
-    czPolys.push({id:fc.p.id, pts:fc.pts});
+    polys.push({id:fc.p.id, pts:fc.pts});
   });
+  if(!V.overlay) return {polys,proj};
   // διαστάσεις
   ctx.fillStyle='#1f2328'; ctx.font='600 13px system-ui'; ctx.textAlign='left';
   const un=UN();
   ctx.fillText(`Φάρδος ${toU(b.x1-b.x0)} · Βάθος ${toU(b.y1-b.y0)} · Ύψος ${toU(b.z1-b.z0)} ${un}`,10,20);
-  const sp=ps.find(p=>p.id===cz.sel);
+  const sp=d.pieces.find(p=>p.id===V.sel);
   if(sp){ ctx.fillStyle='#b4531a'; ctx.font='600 12px system-ui';
     ctx.fillText(`${sp.name}: ${toU(sp.sx)}×${toU(sp.sy)}×${toU(sp.sz)} · θέση ${toU(sp.x-b.x0)}, ${toU(sp.y-b.y0)}, ${toU(sp.z-b.z0)}`,10,Hc-12); }
-  const vn={'3d':'3D — σύρε κομμάτι για μετακίνηση, κενό για περιστροφή','top':'Κάτοψη — σύρε κομμάτι για μετακίνηση','front':'Πρόσοψη — σύρε κομμάτι','side':'Πλάγια (δεξιά) — σύρε κομμάτι'}[cz.view];
+  const vn={'3d':'3D — σύρε κομμάτι για μετακίνηση, κενό για περιστροφή','top':'Κάτοψη — σύρε κομμάτι για μετακίνηση','front':'Πρόσοψη — σύρε κομμάτι','side':'Πλάγια (δεξιά) — σύρε κομμάτι'}[V.view];
   ctx.fillStyle='#8a8378'; ctx.font='12px system-ui'; ctx.textAlign='left'; ctx.fillText(vn,10,38);
+  return {polys,proj};
 }
+function drawCad(){
+  const cv=$('#cz-cv'); if(!cv) return; const d=curCad(); if(!d) return;
+  const dpr=window.devicePixelRatio||1, Wc=cv.clientWidth, Hc=cv.clientHeight;
+  if(cv.width!==Math.round(Wc*dpr)||cv.height!==Math.round(Hc*dpr)){ cv.width=Math.round(Wc*dpr); cv.height=Math.round(Hc*dpr); }
+  const ctx=cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,Wc,Hc);
+  const r=renderCadScene(ctx,Wc,Hc,d,{view:cz.view,yaw:cz.yaw,pitch:cz.pitch,zoom:cz.zoom,panX:cz.panX,panY:cz.panY,sel:cz.test?null:cz.sel,offsets:drwOffsets(d),overlay:true});
+  czPolys=r.polys; czProj=r.proj;
+  if(cz.test){ ctx.fillStyle='#2f7d4f'; ctx.font='600 12px system-ui'; ctx.textAlign='right'; ctx.fillText('ΔΟΚΙΜΗ: πάτα συρτάρι για άνοιγμα/κλείσιμο',Wc-10,Hc-12); }
+}
+/* ===== Συρτάρια σε κενό, δοκιμή κίνησης, πόδια ===== */
+cz.test=false; cz.open=new Set(); cz.anim={};
+function drwOffsets(d){
+  const o={}; const groups={};
+  d.pieces.forEach(p=>{ if(p.drw){ (groups[p.drw]=groups[p.drw]||[]).push(p); } });
+  for(const id in groups){ const a=cz.anim[id]||0; if(a<=0) continue; const g=groups[id]; const run=Math.max(...g.map(p=>p.runner||0))||300; const back=g.some(p=>p.face==='back');
+    o[id]=(back?1:-1)*run*0.85*a; }
+  return o;
+}
+let _animRun=false;
+function animDrawers(){
+  if(_animRun) return; _animRun=true;
+  const step=()=>{ let busy=false;
+    const ids=new Set([...Object.keys(cz.anim), ...cz.open]);
+    ids.forEach(id=>{ const tgt=cz.open.has(id)?1:0; const v=cz.anim[id]||0; if(Math.abs(v-tgt)>0.01){ cz.anim[id]=v+(tgt-v)*0.22; busy=true; } else cz.anim[id]=tgt; });
+    drawCad(); if(busy) requestAnimationFrame(step); else _animRun=false; };
+  requestAnimationFrame(step);
+}
+/* βρίσκει το κενό πάνω από ένα οριζόντιο κομμάτι: όρθια δεξιά/αριστερά, κομμάτι από πάνω, πλάτη πίσω */
+function cadOpening(d, sp, facing){
+  const isH=q=> q.sz<=q.sx && q.sz<=q.sy, isV=q=> q.sx<q.sy && q.sx<q.sz, isF=q=> q.sy<q.sx && q.sy<q.sz;
+  const ov=(a0,a1,b0,b1)=> Math.min(a1,b1)-Math.max(a0,b0);
+  const skel=d.pieces.filter(q=>q.id!==sp.id && !q.drw && q.role!=='leg' && q.role!=='door' && q.role!=='front');
+  const z0=sp.z+sp.sz, Y0=sp.y, Y1=sp.y+sp.sy, cxm=sp.x+sp.sx/2;
+  const verts=skel.filter(q=>isV(q) && ov(q.y,q.y+q.sy,Y0,Y1)>10 && ov(q.z,q.z+q.sz,z0,z0+40)>5);
+  let x0=sp.x, x1=sp.x+sp.sx;
+  verts.forEach(v=>{ if(v.x+v.sx<=cxm+0.5) x0=Math.max(x0,v.x+v.sx); else if(v.x>=cxm-0.5) x1=Math.min(x1,v.x); });
+  const tops=skel.filter(q=>isH(q) && q.z>=z0-0.5 && ov(q.x,q.x+q.sx,x0,x1)>5 && ov(q.y,q.y+q.sy,Y0,Y1)>10);
+  if(!tops.length) return null;
+  const z1=Math.min(...tops.map(t=>t.z));
+  const backs=skel.filter(q=>isF(q) && ov(q.x,q.x+q.sx,x0,x1)>5 && ov(q.z,q.z+q.sz,z0,z1)>5 && q.y>Y0-1 && q.y+q.sy<Y1+1);
+  let yf, yb;
+  if(facing==='back'){ yf=Y1; yb=Y0; backs.forEach(b=>{ if(b.y+b.sy<Y1-50) yb=Math.max(yb,b.y+b.sy); }); }
+  else { yf=Y0; yb=Y1; backs.forEach(b=>{ if(b.y>Y0+50) yb=Math.min(yb,b.y); }); }
+  return {x0,x1,z0,z1,yf,yb,facing};
+}
+/* φτιάχνει n συρτάρια σε κενό O. mode 'inset' = μέτωπα μέσα στο κενό με αέρα clr, 'overlay' = μέτωπα μπροστά, ορθογώνιο FR */
+function makeDrawers(d,O,opt){
+  const s=state.settings, Td=+s.doorThk, tD=+s.drThk, bD=+s.drBotThk, g=+s.gap;
+  const n=Math.max(1,opt.n|0), W=O.x1-O.x0, H=O.z1-O.z0, back=O.facing==='back', dir=back?-1:1;
+  const D=Math.abs(O.yb-O.yf);
+  const inset = opt.mode==='inset';
+  const avail = D - (inset?Td:0) - 5;
+  let Ld=0; for(const l of RUNNERS) if(l<=avail) Ld=l;
+  if(!Ld){ toast('Δεν χωράει οδηγός: βάθος κενού '+fmt(D)+'mm'); return 0; }
+  const Wd=W-(+s.drClear); if(Wd<100){ toast('Πολύ στενό κενό για συρτάρι ('+fmt(W)+'mm)'); return 0; }
+  const FR = inset ? {x0:O.x0+opt.clr, x1:O.x1-opt.clr, z0:O.z0+opt.clr, z1:O.z1-opt.clr, gap:opt.clr} : {...opt.FR, gap:g};
+  const fh=((FR.z1-FR.z0)-(n-1)*FR.gap)/n;
+  const slot=H/n; const hd=Math.max(40,Math.floor(Math.min(fh-30, slot-bD-(+s.drMinGap))/10)*10);
+  const fbB = s.drBuild==='fbBetween';
+  const yStart = inset ? O.yf + dir*Td : O.yf;     // από εδώ ξεκινά το κουτί του συρταριού
+  const Y=(off,sz)=> back ? yStart-off-sz : yStart+off;
+  const frontY = inset ? (back? O.yf-Td : O.yf) : (back? O.yf : O.yf-Td);
+  for(let i=0;i<n;i++){
+    const id='dr'+pid(); const common={grp:opt.grp||'', drw:id, runner:Ld, face:back?'back':'front'};
+    const zf=FR.z0+i*(fh+FR.gap);
+    d.pieces.push(cadPiece({name:'Μέτωπο συρταριού', role:'front', x:FR.x0, y:frontY, z:zf, sx:FR.x1-FR.x0, sy:Td, sz:fh, ...common}));
+    const xi=O.x0+(+s.drClear)/2, zi=O.z0+i*slot+(+s.drMinGap)/2;
+    const sL=fbB?Ld:Ld-2*tD;
+    d.pieces.push(cadPiece({name:'Συρτάρι: πάτος', role:'drawer', decor:'Λευκό', x:xi, y:Y(0,Ld), z:zi, sx:Wd, sy:Ld, sz:bD, edges:[0,0,0,0], ...common}));
+    d.pieces.push(cadPiece({name:'Συρτάρι: πλαϊνό', role:'drawer', x:xi, y:Y(fbB?0:tD,sL), z:zi+bD, sx:tD, sy:sL, sz:hd, ...common}));
+    d.pieces.push(cadPiece({name:'Συρτάρι: πλαϊνό', role:'drawer', x:xi+Wd-tD, y:Y(fbB?0:tD,sL), z:zi+bD, sx:tD, sy:sL, sz:hd, ...common}));
+    d.pieces.push(cadPiece({name:'Συρτάρι: μπρος/πίσω', role:'drawer', x:xi+(fbB?tD:0), y:Y(0,tD), z:zi+bD, sx:fbB?Wd-2*tD:Wd, sy:tD, sz:hd, ...common}));
+    d.pieces.push(cadPiece({name:'Συρτάρι: μπρος/πίσω', role:'drawer', x:xi+(fbB?tD:0), y:Y(Ld-tD,tD), z:zi+bD, sx:fbB?Wd-2*tD:Wd, sy:tD, sz:hd, ...common}));
+  }
+  return n;
+}
+
+/* panels: συρτάρια & πόδια */
+function drawerPanelHTML(d){
+  const sp=d.pieces.find(q=>q.id===cz.sel);
+  if(!sp) return `<div class="card mod"><h2>Συρτάρια</h2><p class="note">Πάτα πρώτα το <b>κομμάτι από κάτω</b> από το κενό (τον πάτο), ή ένα κομμάτι του κουτιού, και μετά «+ Συρτάρια».</p><button class="btn" data-cz="cancel">Κλείσιμο</button></div>`;
+  const inGrp = sp.grp && d.pieces.filter(q=>q.grp===sp.grp && (q.role==='carcass'||q.role==='back')).length>=4;
+  return `<div class="card mod"><h2>Συρτάρια</h2><div class="grid">
+    <label>Πού${sel('drWhere', inGrp?'grp':'gap',[...(inGrp?[['grp','Μέσα στο κουτί του επιλεγμένου']]:[]),['gap','Στο κενό πάνω από «'+sp.name+'»']])}</label>
+    <label>Πόσα συρτάρια (το ένα πάνω στο άλλο)<input id="dr-n" type="number" min="1" value="1"></label>
+    <label>Ανοίγουν${sel('drFace','front',[['front','Μπροστά'],['back','Πίσω']])}</label>
+    <label>Μέτωπο${sel('drMode','inset',[['inset','Χωνευτό (μέσα στο κενό)'],['overlay','Μπροστά (καλύπτει)']])}</label>
+    <label>Αέρας μετώπου (mm)<input id="dr-clr" type="number" step="0.5" value="2"></label>
+  </div><div class="row" style="margin-top:8px"><button class="btn pri" data-cz="mkdrw">Βάλε συρτάρια</button><button class="btn" data-cz="cancel">Άκυρο</button></div>
+  <p class="note">Το κενό βρίσκεται μόνο του: όρθια δεξιά-αριστερά, κομμάτι από πάνω, πλάτη ή χώρισμα πίσω. Φάρδος συρταριού = κενό − ${state.settings.drClear}mm (οδηγοί), οδηγός ο μεγαλύτερος που χωράει.</p></div>`;
+}
+function legPanelHTML(d){
+  const un=UN();
+  return `<div class="card mod"><h2>Μεταλλικά πόδια</h2><div class="grid">
+    <label>Τύπος${sel('lgT','sled',[['sled','Έλκηθρο / Π (λάμα)'],['post','4 ίσια πόδια (προφίλ)']])}</label>
+    <label>Ύψος ποδιού (${un})<input id="lg-h" type="number" value="${toU(250)}"></label>
+    <label>Προφίλ: φάρδος (mm)<input id="lg-w" type="number" value="50"></label>
+    <label>Προφίλ: πάχος (mm)<input id="lg-t" type="number" value="10"></label>
+    <label>Μέσα από τις άκρες (mm)<input id="lg-in" type="number" value="60"></label>
+    <label>Έλκηθρο κατά${sel('lgDir','x',[['x','το φάρδος (αριστερά-δεξιά)'],['y','το βάθος (μπρος-πίσω)']])}</label>
+  </div><div class="row" style="margin-top:8px"><button class="btn pri" data-cz="mklegs">Βάλε πόδια</button><button class="btn" data-cz="cancel">Άκυρο</button></div>
+  <p class="note">Μπαίνουν κάτω από όλο το σχέδιο. Δεν μπαίνουν στη λίστα κοπής· γράφονται στα υλικά. Αν ξαναβάλεις, αντικαθίστανται.</p></div>`;
+}
+function cadMakeLegs(d){
+  const H=fromU($('#lg-h').value), w=+$('#lg-w').value||50, t=+$('#lg-t').value||10, ins=+$('#lg-in').value||0;
+  const type=document.querySelector('[data-k=lgT]').value, dir=document.querySelector('[data-k=lgDir]').value;
+  d.pieces=d.pieces.filter(q=>q.role!=='leg');
+  const bb=cadBBox(d.pieces.filter(q=>!q.drw)); const z=bb.z0-H;
+  const L=(o)=>d.pieces.push(cadPiece({role:'leg', decor:'Μέταλλο', ...o}));
+  if(type==='post'){
+    [[bb.x0+ins,bb.y0+ins],[bb.x1-ins-w,bb.y0+ins],[bb.x0+ins,bb.y1-ins-w],[bb.x1-ins-w,bb.y1-ins-w]].forEach(([x,y])=>L({name:'Πόδι', x,y,z, sx:w,sy:w,sz:H}));
+  } else if(dir==='x'){ // δύο έλκηθρα: ένα μπροστά, ένα πίσω, κατά το φάρδος
+    [bb.y0+ins, bb.y1-ins-w].forEach(y=>{
+      L({name:'Έλκηθρο: όρθιο', x:bb.x0+ins, y, z:z+t, sx:t, sy:w, sz:H-t});
+      L({name:'Έλκηθρο: όρθιο', x:bb.x1-ins-t, y, z:z+t, sx:t, sy:w, sz:H-t});
+      L({name:'Έλκηθρο: βάση', x:bb.x0+ins, y, z, sx:(bb.x1-bb.x0)-2*ins, sy:w, sz:t});
+    });
+  } else {
+    [bb.x0+ins, bb.x1-ins-w].forEach(x=>{
+      L({name:'Έλκηθρο: όρθιο', x, y:bb.y0+ins, z:z+t, sx:w, sy:t, sz:H-t});
+      L({name:'Έλκηθρο: όρθιο', x, y:bb.y1-ins-t, z:z+t, sx:w, sy:t, sz:H-t});
+      L({name:'Έλκηθρο: βάση', x, y:bb.y0+ins, z, sx:w, sy:(bb.y1-bb.y0)-2*ins, sz:t});
+    });
+  }
+}
+
 function inPoly(pt,poly){ let c=false; for(let i=0,j=poly.length-1;i<poly.length;j=i++){ const a=poly[i],b=poly[j]; if(((a[1]>pt[1])!==(b[1]>pt[1])) && (pt[0] < (b[0]-a[0])*(pt[1]-a[1])/(b[1]-a[1])+a[0])) c=!c; } return c; }
 function hitPiece(x,y){ for(let i=czPolys.length-1;i>=0;i--) if(inPoly([x,y],czPolys[i].pts)) return czPolys[i].id; return null; }
 /* άξονες που μετακινεί το σύρσιμο ανά όψη */
@@ -1246,7 +1411,7 @@ function cadPointer(){
   cv.onpointerdown=e=>{ cv.setPointerCapture(e.pointerId); const p=pos(e); pts.set(e.pointerId,p); moved=false;
     if(pts.size===2){ const [a,b]=[...pts.values()]; pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]), z:cz.zoom}; drag=null; return; }
     const d=curCad(); const hit=hitPiece(p[0],p[1]);
-    if(hit){ const pc=d.pieces.find(q=>q.id===hit); drag={mode: cz.view==='3d'?'move3d':'move', pc, start:p, o:{x:pc.x,y:pc.y,z:pc.z}}; if(cz.sel!==hit){ cz.sel=hit; renderCadPanel(); } drawCad(); }
+    if(hit && !cz.test){ const pc=d.pieces.find(q=>q.id===hit); drag={mode: cz.view==='3d'?'move3d':'move', pc, start:p, o:{x:pc.x,y:pc.y,z:pc.z}}; if(cz.sel!==hit){ cz.sel=hit; renderCadPanel(); } drawCad(); }
     else drag={mode: cz.view==='3d'?'rot':'pan', start:p, yaw:cz.yaw, pitch:cz.pitch, panX:cz.panX, panY:cz.panY, hit};
   };
   cv.onpointermove=e=>{ if(!pts.has(e.pointerId)) return; const p=pos(e); pts.set(e.pointerId,p);
@@ -1267,7 +1432,11 @@ function cadPointer(){
     drawCad();
   };
   const up=e=>{ pts.delete(e.pointerId); if(pts.size<2) pinch=null;
-    if(drag && !moved){ const p=pos(e); const hit=hitPiece(p[0],p[1]); cz.sel=hit; renderCadPanel(); drawCad(); }
+    if(drag && !moved){ const p=pos(e); const hit=hitPiece(p[0],p[1]);
+      if(cz.test){ const d=curCad(); const pc=hit&&d.pieces.find(q=>q.id===hit);
+        if(pc&&pc.drw){ if(cz.open.has(pc.drw)) cz.open.delete(pc.drw); else cz.open.add(pc.drw); animDrawers(); }
+        else if(pc&&pc.role==='door') toast('Οι πόρτες δεν ανοίγουν στη δοκιμή, μόνο τα συρτάρια');
+      } else { cz.sel=hit; renderCadPanel(); drawCad(); } }
     else if(drag && (drag.mode==='move'||drag.mode==='move3d')){ save(); renderCadPanel(); }
     drag=null; };
   cv.onpointerup=up; cv.onpointercancel=up;
@@ -1283,7 +1452,7 @@ function renderCad(){
       <input data-cdk="name" value="${esc(d.name)}" style="max-width:50%;font-weight:650"><label style="flex-direction:row;align-items:center;gap:4px">τεμ.<input type="number" data-cdk="qty" value="${d.qty}" style="width:64px"></label></div>
       <button class="btn" data-cz="new">+ Νέο</button></div>
     <div class="row" style="gap:6px;margin-bottom:6px">${V('3d','3D')}${V('top','Κάτοψη')}${V('front','Πρόσοψη')}${V('side','Πλάγια')}
-      <button class="btn" data-cz="zin">＋</button><button class="btn" data-cz="zout">－</button><button class="btn" data-cz="fit">Κέντρο</button></div>
+      <button class="btn" data-cz="zin">＋</button><button class="btn" data-cz="zout">－</button><button class="btn" data-cz="fit">Κέντρο</button><button class="btn ${cz.test?'pri':''}" data-cz="test">${cz.test?'■ Τέλος δοκιμής':'▶ Δοκιμή συρταριών'}</button></div>
     <canvas id="cz-cv" style="width:100%;height:min(48vh,560px);display:block;border:1px solid var(--line);border-radius:8px;touch-action:none;background:#fffdf9"></canvas>
     <div id="cz-actbar" class="row" style="gap:6px;margin-top:8px"></div>
     <div id="cz-panel" style="margin-top:8px"></div>
@@ -1294,6 +1463,8 @@ function renderCad(){
       <button class="btn" data-cz="p_v">+ Όρθιο πλαϊνό</button>
       <button class="btn" data-cz="p_f">+ Όρθιο μετωπικό</button>
       <button class="btn" data-cz="p_block">+ Τάκος</button>
+      <button class="btn pri" data-cz="p_drw">+ Συρτάρια</button>
+      <button class="btn" data-cz="p_legs">+ Μεταλλικά πόδια</button>
       <button class="btn" data-cz="mirror">+ Ίδιο πίσω (πλάτη με πλάτη)</button>
       <button class="btn" data-cz="p_casing">+ Επένδυση γύρω</button>
     </div>
@@ -1351,6 +1522,8 @@ function renderCadPanel(){
     </div><div class="row" style="margin-top:8px"><button class="btn pri" data-cz="mkpiece">Βάλε το κομμάτι</button><button class="btn" data-cz="cancel">Άκυρο</button></div>
     <p class="note">Μετά το μετακινείς με σύρσιμο στην κάτοψη/πρόσοψη/πλάγια ή γράφεις ακριβή θέση.</p></div>`;
   }
+  if(cz.panel==='drawers') h+=drawerPanelHTML(d);
+  if(cz.panel==='legs') h+=legPanelHTML(d);
   if(cz.panel==='casing'){
     const sp=d.pieces.find(q=>q.id===cz.sel);
     const refOpts=[...(sp&&sp.grp?[['grp','το κουτί του επιλεγμένου («'+sp.name+'»)']]:[]),...(sp?[['sel','μόνο το επιλεγμένο κομμάτι («'+sp.name+'»)']]:[]),['all','όλο το σχέδιο']];
@@ -1420,6 +1593,26 @@ function cadAction(a){
   const place=(np)=>{ d.pieces.push(np); cz.sel=np.id; };
   if(['p_h','p_v','p_f','p_block'].includes(a)){ cz.panel='newpiece'; cz.newType=a.slice(2); renderCadPanel(); const el=$('#cz-panel'); if(el) el.scrollIntoView({behavior:'smooth',block:'nearest'}); return; }
   if(a==='undo'){ doUndo(); return; }
+  if(a==='p_drw'){ cz.panel='drawers'; renderCadPanel(); const el=$('#cz-panel'); if(el) el.scrollIntoView({behavior:'smooth',block:'nearest'}); return; }
+  if(a==='p_legs'){ if(!d.pieces.length){ toast('Βάλε πρώτα κομμάτια'); return; } cz.panel='legs'; renderCadPanel(); const el=$('#cz-panel'); if(el) el.scrollIntoView({behavior:'smooth',block:'nearest'}); return; }
+  if(a==='mklegs'){ pushUndo(d); cadMakeLegs(d); cz.panel=''; save(); renderCadPanel(); drawCad(); return; }
+  if(a==='mkdrw'){
+    const sp=d.pieces.find(q=>q.id===cz.sel); if(!sp) return;
+    const n=+$('#dr-n').value||1, face=document.querySelector('[data-k=drFace]').value, mode=document.querySelector('[data-k=drMode]').value, clr=+$('#dr-clr').value||0, where=document.querySelector('[data-k=drWhere]').value;
+    let O, FR=null, grp='';
+    if(where==='grp'){ const G=grpBox(d,sp.grp); const bb=G.bb; grp=sp.grp;
+      d.pieces=d.pieces.filter(q=>!(q.grp===sp.grp && (q.role==='door'||q.role==='front'||q.role==='drawer')));
+      const back = G.backFacing;
+      O={x0:bb.x0+G.T, x1:bb.x1-G.T, z0:bb.z0+G.Tb, z1:bb.z1-G.Tb, yf: back? G.yi1 : G.yi0, yb: back? G.yi0 : G.yi1, facing: back?'back':'front'};
+      const g=+state.settings.gap; FR={x0:bb.x0+g/2, x1:bb.x1-g/2, z0:bb.z0+g/2, z1:bb.z1-g/2};
+      if(mode==='inset'){ /* χωνευτά μέσα στο κουτί */ }
+    } else { O=cadOpening(d,sp,face); if(!O){ toast('Δεν βρέθηκε κενό: χρειάζεται κομμάτι από πάνω'); return; }
+      const g=+state.settings.gap; FR={x0:O.x0-8+g/2, x1:O.x1+8-g/2, z0:O.z0-8+g/2, z1:O.z1+8-g/2}; }
+    pushUndo(d);
+    const made=makeDrawers(d,O,{n, mode, clr, FR, grp});
+    if(made){ cz.panel=''; toast(made+' συρτάρι'+(made>1?'α':'')+' — πάτα «Δοκιμή» για να τα ανοίξεις'); }
+    save(); renderCadPanel(); drawCad(); return;
+  }
   if(a==='delsel'){ delSelected(); return; }
   if(a==='unsel'){ cz.sel=null; renderCadPanel(); drawCad(); return; }
   if(a==='mkpiece'){
@@ -1512,23 +1705,9 @@ function cadAction(a){
       }
       if(a==='drw'){
         d.pieces=d.pieces.filter(q=>!(q.grp===p.grp && (q.role==='door'||q.role==='front'||q.role==='drawer')));
-        const fh=(H-n*g)/n; const tD=+s.drThk, bD=+s.drBotThk, Wd=G.inW-(+s.drClear);
-        let Ld=0; for(const l of RUNNERS) if(l<=G.Dc-5) Ld=l;
-        const slot=G.inH/n; const hd=Math.max(40,Math.floor(Math.min(fh-40, slot-bD-(+s.drMinGap))/10)*10);
-        if(!Ld){ toast('Δεν χωράει οδηγός σε αυτό το βάθος'); }
-        for(let i=0;i<n;i++){
-          const zf=bb.z0+g/2+i*(fh+g);
-          d.pieces.push(cadPiece({name:'Μέτωπο συρταριού', role:'front', grp:p.grp, x:bb.x0+g/2, y:G.backFacing? bb.y1 : bb.y0-Td, z:zf, sx:W-g, sy:Td, sz:fh}));
-          if(Ld){ const xi=bb.x0+G.T+(+s.drClear)/2, zi=bb.z0+G.Tb+i*slot+(+s.drMinGap)/2;
-            const fbB = s.drBuild==='fbBetween';
-            d.pieces.push(cadPiece({name:'Συρτάρι: πάτος', role:'drawer', grp:p.grp, decor:'Λευκό', x:xi, y:G.fy(0,Ld), z:zi, sx:Wd, sy:Ld, sz:bD, edges:[0,0,0,0]}));
-            const sL=fbB?Ld:Ld-2*tD;
-            d.pieces.push(cadPiece({name:'Συρτάρι: πλαϊνό', role:'drawer', grp:p.grp, x:xi, y:G.fy(fbB?0:tD,sL), z:zi+bD, sx:tD, sy:sL, sz:hd}));
-            d.pieces.push(cadPiece({name:'Συρτάρι: πλαϊνό', role:'drawer', grp:p.grp, x:xi+Wd-tD, y:G.fy(fbB?0:tD,sL), z:zi+bD, sx:tD, sy:sL, sz:hd}));
-            d.pieces.push(cadPiece({name:'Συρτάρι: μπρος/πίσω', role:'drawer', grp:p.grp, x:xi+(fbB?tD:0), y:G.fy(0,tD), z:zi+bD, sx:fbB?Wd-2*tD:Wd, sy:tD, sz:hd}));
-            d.pieces.push(cadPiece({name:'Συρτάρι: μπρος/πίσω', role:'drawer', grp:p.grp, x:xi+(fbB?tD:0), y:G.fy(Ld-tD,tD), z:zi+bD, sx:fbB?Wd-2*tD:Wd, sy:tD, sz:hd}));
-          }
-        }
+        const back=G.backFacing;
+        const O={x0:bb.x0+G.T, x1:bb.x1-G.T, z0:bb.z0+G.Tb, z1:bb.z1-G.Tb, yf: back? G.yi1 : G.yi0, yb: back? G.yi0 : G.yi1, facing: back?'back':'front'};
+        makeDrawers(d,O,{n, mode:'overlay', clr:2, FR:{x0:bb.x0+g/2, x1:bb.x1-g/2, z0:bb.z0+g/2, z1:bb.z1-g/2}, grp:p.grp});
       }
       if(a==='shelf'){ for(let i=1;i<=n;i++) d.pieces.push(cadPiece({name:'Ράφι', role:'carcass', grp:p.grp, x:bb.x0+G.T+0.5, y:G.fy(+s.shelfSetback, G.Dc-(+s.shelfSetback)), z:bb.z0+G.Tb+G.inH*i/(n+1)-8, sx:G.inW-(+s.shelfPlay), sy:G.Dc-(+s.shelfSetback), sz:G.T})); }
       if(a==='divd'){ for(let i=1;i<n;i++) d.pieces.push(cadPiece({name:'Χώρισμα', role:'carcass', grp:p.grp, x:bb.x0+G.T+(G.inW-(n-1)*G.T)*i/n+(i-1)*G.T, y:G.yi0, z:bb.z0+G.Tb, sx:G.T, sy:G.Dc, sz:G.inH})); }
@@ -1544,6 +1723,7 @@ $('#t-design').addEventListener('click',e=>{
   if(a==='zin'){ cz.zoom=Math.min(8,cz.zoom*1.25); drawCad(); return; }
   if(a==='zout'){ cz.zoom=Math.max(0.3,cz.zoom/1.25); drawCad(); return; }
   if(a==='fit'){ cz.zoom=1; cz.panX=0; cz.panY=0; drawCad(); return; }
+  if(a==='test'){ cz.test=!cz.test; if(!cz.test){ cz.open.clear(); } cz.sel=null; renderCad(); if(!cz.test) animDrawers(); else toast('Πάτα ένα συρτάρι για να ανοίξει'); return; }
   if(a==='go'){ save(); document.querySelector('#tabs button[data-t=cut]').click(); return; }
   if(a==='dupd'){ const c=JSON.parse(JSON.stringify(d)); c.id='c'+Date.now(); c.name+=' (2)'; state.modules.push(c); cz.id=c.id; cz.sel=null; save(); renderCad(); return; }
   if(a==='deld'){ if(bt.dataset.ok!=='1'){ bt.dataset.ok='1'; bt.textContent='Πάτα ξανά για διαγραφή'; return; } state.modules.splice(state.modules.indexOf(d),1); cz.id=null; cz.sel=null; save(); renderCad(); return; }
