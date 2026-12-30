@@ -681,13 +681,14 @@ function renderProject(){
   let h=`<div class="card note">Βάλε τις <b>εξωτερικές</b> διαστάσεις κάθε κουτιού σε <b>${UN()==='cm'?'εκατοστά':'χιλιοστά'}</b> (το βάθος μαζί με την πλάτη). Πόρτες: <b>${s.doorThk}mm</b>, φύλλο: <b>${s.sheetL}×${s.sheetW}</b> — στις Ρυθμίσεις.</div>`;
   state.modules.forEach((m,i)=>{
     if(m.type==='cad'){ const bb=cadBBox(m.pieces||[]);
-      h+=`<div class="card mod" data-m="${i}"><div class="modhead"><b>${esc(m.name)}</b><div class="row"><button class="btn pri" data-act="opencad">Άνοιγμα σχεδίου</button></div></div><div class="note">${(m.pieces||[]).length} κομμάτια · ${toU(bb.x1-bb.x0)} × ${toU(bb.z1-bb.z0)} × ${toU(bb.y1-bb.y0)} ${UN()} (φάρδος × ύψος × βάθος) · τεμάχια ${m.qty}</div></div>`;
+      h+=`<div class="card mod" data-m="${i}"><div class="modhead"><b>${esc(m.name)}</b><div class="row"><button class="btn" data-act="v3d">3D</button><button class="btn pri" data-act="opencad">Άνοιγμα σχεδίου</button></div></div><div class="note">${(m.pieces||[]).length} κομμάτια · ${toU(bb.x1-bb.x0)} × ${toU(bb.z1-bb.z0)} × ${toU(bb.y1-bb.y0)} ${UN()} (φάρδος × ύψος × βάθος) · τεμάχια ${m.qty}</div></div>`;
       return; }
     if(m.type==='design'){ const R=genDesign(m,s);
       h+=`<div class="card mod" data-m="${i}"><div class="modhead"><b>${esc(m.name)}</b><div class="row"><button class="btn pri" data-act="opend">Άνοιγμα σχεδίου</button></div></div><div class="note">${dzSummary(m,R)} · τεμάχια ${m.qty}</div></div>`;
       return; }
     h+=`<div class="card mod" data-m="${i}">
       <div class="modhead"><input data-k="name" value="${esc(m.name)}" style="max-width:60%"><div class="row"><button class="btn" data-act="dup">Αντίγραφο</button><button class="btn del" data-act="del">Διαγραφή</button></div></div>
+      <button class="btn pri" data-act="v3d" style="width:100%;margin-bottom:10px">Δες το σε 3D</button>
       <div class="grid">
         <label>Φάρδος (${UN()})<input type="number" inputmode="decimal" data-k="W" value="${m.W}"></label>
         <label>Ύψος (${UN()})<input type="number" inputmode="decimal" data-k="H" value="${m.H}"></label>
@@ -779,6 +780,7 @@ $('#t-project').addEventListener('click',e=>{
   if(!b) return; const a=b.dataset.act; const mEl=b.closest('[data-m]'), xEl=b.closest('[data-x]');
   if(a==='go'){ save(); document.querySelector('#tabs button[data-t=cut]').click(); return; }
   if(a==='opend'){ dz={id:state.modules[+mEl.dataset.m].id,face:0,sel:null}; document.querySelector('#tabs button[data-t=design]').click(); return; }
+  if(a==='v3d'){ open3D(state.modules[+mEl.dataset.m].id); return; }
   if(a==='newcad'){ const c=newCad(state.modules.filter(m=>m.type==='cad').length+1); state.modules.push(c); cz={...cz,id:c.id,sel:null,panel:'box',zoom:1,panX:0,panY:0,view:'3d'}; save(); document.querySelector('#tabs button[data-t=design]').click(); return; }
   if(a==='opencad'){ cz={...cz,id:state.modules[+mEl.dataset.m].id,sel:null,panel:''}; document.querySelector('#tabs button[data-t=design]').click(); return; }
   if(a==='newd'){ document.querySelector('#tabs button[data-t=design]').click(); const d=newDesign(state.modules.filter(m=>m.type==='design').length+1,state.settings.unit); state.modules.push(d); dz={id:d.id,face:0,sel:{ci:0,bi:0,path:[]}}; save(); renderDesign(); return; }
@@ -792,6 +794,18 @@ $('#t-project').addEventListener('click',e=>{
   if(a==='delx'){ state.extras.splice(+xEl.dataset.x,1); }
   save(); renderProject();
 });
+
+/* Ρεαλιστικό 3D: το view3d.js φορτώνει μόνο όταν το ζητήσεις */
+let _v3load=null;
+async function open3D(id){
+  const m=state.modules.find(x=>x.id===id); if(!m) return;
+  if(m.type==='cad' && !(m.pieces||[]).length){ toast('Βάλε πρώτα κομμάτια στο σχέδιο'); return; }
+  if(!window.View3D){ toast('Φορτώνει το 3D…');
+    _v3load=_v3load||new Promise((ok,no)=>{ const sc=document.createElement('script'); sc.src='view3d.js?v=1'; sc.onload=ok; sc.onerror=()=>{ sc.remove(); _v3load=null; no(); }; document.head.appendChild(sc); });
+    try{ await _v3load; }catch(e){ toast('Δεν φόρτωσε το 3D — έλεγξε το ίντερνετ'); return; } }
+  View3D.open(id,{state:()=>state, settings:()=>state.settings, genParts, cutDims, cadBBox, RUNNERS, fmt, esc, toast, save, toU, unit:UN,
+    done:()=>{ if(!$('#t-project').classList.contains('hide')) renderProject(); }});
+}
 
 /* σχεδιάκι PVC: πάνω=L1 (μπροστά), κάτω=L2, αριστερά=W1, δεξιά=W2 */
 function edgeSvg(e,w,h){
@@ -1497,6 +1511,7 @@ function renderCad(){
       <input data-cdk="name" value="${esc(d.name)}" style="max-width:50%;font-weight:650"><label style="flex-direction:row;align-items:center;gap:4px">τεμ.<input type="number" data-cdk="qty" value="${d.qty}" style="width:64px"></label></div>
       <button class="btn" data-cz="new">+ Νέο</button></div>
     <div class="row" style="gap:6px;margin-bottom:6px">${V('3d','3D')}${V('top','Κάτοψη')}${V('front','Πρόσοψη')}${V('side','Πλάγια')}
+      <button class="btn pri" data-cz="v3d">Ρεαλιστικό 3D</button>
       <button class="btn" data-cz="zin">＋</button><button class="btn" data-cz="zout">－</button><button class="btn" data-cz="fit">Κέντρο</button><button class="btn ${cz.test?'pri':''}" data-cz="test">${cz.test?'■ Τέλος δοκιμής':'▶ Δοκιμή συρταριών'}</button></div>
     <canvas id="cz-cv" style="width:100%;height:min(48vh,560px);display:block;border:1px solid var(--line);border-radius:8px;touch-action:none;background:#fffdf9"></canvas>
     <div id="cz-actbar" class="row" style="gap:6px;margin-top:8px"></div>
@@ -1644,6 +1659,7 @@ function grpBox(d,g){ const ps=d.pieces.filter(p=>p.grp===g && p.role!=='door' &
   const fy=(off,sz)=> backFacing ? yi1-off-sz : yi0+off;
   return {bb,T,Tb,bT, inW:(bb.x1-bb.x0)-2*T, inH:(bb.z1-bb.z0)-2*Tb, Dc:yi1-yi0, backFacing, yi0, yi1, fy}; }
 function cadAction(a){
+  if(a==='v3d'){ const c3=curCad(); if(c3) open3D(c3.id); return; }
   const d=curCad(); const s=state.settings, un=state.settings.unit; const b=cadBBox(d.pieces);
   const p=d.pieces.find(q=>q.id===cz.sel); const g=+s.gap, Td=+s.doorThk;
   const place=(np)=>{ d.pieces.push(np); cz.sel=np.id; };
